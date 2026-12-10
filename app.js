@@ -22,7 +22,8 @@ async function tentar(fn) { try { return await fn(); } catch (e) { console.error
 /* ---------- routing ---------- */
 async function rota() {
   pararLeitor(); fecharSheet();
-  if (!DEMO && !api.logado()) return telaLogin();
+  if (!DEMO && !api.logado()) { abrirTrava(); return telaLogin(); }
+  conferirTrava();
   if (S.acesso !== true) {
     S.acesso = await tentar(() => api.temAcesso());
     if (S.acesso !== true) {
@@ -157,6 +158,58 @@ function telaLogin() {
     <label>Senha<input type="password" name="senha" autocomplete="current-password" required></label>
     <button class="btn grande primario" type="submit">Entrar</button></form>`;
 }
+
+/* ---------- PIN lock: same rules as the Entregas app, every 30 min. Screen lock only, the session stays stored. ---------- */
+const PIN_MIN = 30, PIN_TENTATIVAS = 5, PK = 'conf-pin';
+const lerPin = () => { try { return JSON.parse(localStorage.getItem(PK)); } catch (_) { return null; } };
+const gravarPin = (p) => localStorage.setItem(PK, JSON.stringify(p));
+async function hashPin(pin, salt) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const b = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new Uint8Array(salt), iterations: 150000, hash: 'SHA-256' }, k, 256);
+  return Array.from(new Uint8Array(b)).join();
+}
+function telaPin(criar, msg) {
+  const campo = (nome, rot) => `<label>${rot}<input name="${nome}" type="password" inputmode="numeric" maxlength="4" autocomplete="off" required></label>`;
+  $('#pin').innerHTML = `<form class="login" id="form-pin" data-criar="${criar ? 1 : ''}">
+    <h2>${criar ? 'Crie seu PIN' : 'Digite seu PIN'}</h2>
+    ${criar ? `<p class="meta">4 números para abrir o app. Ele será pedido a cada ${PIN_MIN} minutos.</p>` : ''}
+    ${msg ? `<p class="erro-app" role="alert">${esc(msg)}</p>` : ''}
+    ${criar ? campo('p1', 'PIN (4 números)') + campo('p2', 'Repita o PIN') : campo('p1', 'PIN')}
+    <button class="btn grande primario" type="submit">${criar ? 'Salvar PIN' : 'Abrir'}</button>
+    ${criar ? '' : '<button type="button" class="link" data-act="esqueci-pin">Esqueci o PIN</button>'}</form>`;
+  $('#pin').hidden = false;
+  $('#pin input').focus();
+}
+function conferirTrava() {
+  if (DEMO || !api.logado() || !$('#pin').hidden) return;
+  const p = lerPin();
+  if (p && Date.now() - p.em < PIN_MIN * 60000) return;
+  pararLeitor(); telaPin(!p);
+}
+function sairDoCelular(msg) {
+  localStorage.removeItem(PK); api.sair(); S.acesso = undefined; $('#pin').hidden = true;
+  rota(); if (msg) toast(msg, 'erro');
+}
+const abrirTrava = () => { $('#pin').hidden = true; $('#pin').innerHTML = ''; };
+async function enviarPin(form) {
+  const fd = new FormData(form), a = String(fd.get('p1'));
+  if (form.dataset.criar) {
+    if (!/^\d{4}$/.test(a)) return telaPin(true, 'O PIN precisa ter 4 números.');
+    if (a !== fd.get('p2')) return telaPin(true, 'Os dois PINs não são iguais.');
+    if (/^(\d)\1{3}$/.test(a) || '0123456789'.includes(a) || '9876543210'.includes(a)) return telaPin(true, 'Escolha um PIN menos óbvio (nada de 1111 ou 1234).');
+    const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)));
+    gravarPin({ salt, hash: await hashPin(a, salt), erros: 0, em: Date.now() });
+    return abrirTrava();
+  }
+  const p = lerPin();
+  if (!p) return telaPin(true);
+  if ((await hashPin(a, p.salt)) === p.hash) { gravarPin(Object.assign(p, { erros: 0, em: Date.now() })); return abrirTrava(); }
+  p.erros += 1; gravarPin(p);
+  if (p.erros >= PIN_TENTATIVAS) return sairDoCelular('PIN errado 5 vezes. Entre de novo com e-mail e senha.');
+  telaPin(false, `PIN errado. Restam ${PIN_TENTATIVAS - p.erros} tentativa(s).`);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') conferirTrava(); });
+setInterval(conferirTrava, 30000);
 
 /* ---------- XML intake ---------- */
 async function salvarXml(xml) {
@@ -377,7 +430,7 @@ document.addEventListener('click', async (ev) => {
   else if (a === 'fechar-leitor') pararLeitor();
   else if (a === 'manual') { const v = $('#leitor-manual').value.trim(); if (v) { $('#leitor-manual').value = ''; aoLer(v, 'manual'); } }
   else if (a === 'reset-demo') { if (confirm('Apagar os dados de demonstração e recomeçar?')) { api.resetar(); location.hash = ''; rota(); } }
-  else if (a === 'sair') { api.sair(); S.acesso = undefined; rota(); }
+  else if (a === 'sair' || a === 'esqueci-pin') sairDoCelular();
 });
 document.addEventListener('input', (ev) => { if (ev.target.id === 'busca-q') buscarDebounced(ev.target.value); });
 document.addEventListener('keydown', (ev) => {
@@ -391,9 +444,10 @@ document.addEventListener('change', async (ev) => {
   salvarXml(await f.text());
 });
 document.addEventListener('submit', async (ev) => {
+  if (ev.target.id === 'form-pin') { ev.preventDefault(); return enviarPin(ev.target); }
   if (ev.target.id !== 'form-login') return;
   ev.preventDefault(); const fd = new FormData(ev.target);
-  if (await tentar(async () => { await api.entrar(fd.get('email'), fd.get('senha')); return true; })) rota();
+  if (await tentar(async () => { await api.entrar(fd.get('email'), fd.get('senha')); localStorage.removeItem(PK); return true; })) rota();
 });
 $('#voltar').addEventListener('click', () => { location.hash = ''; });
 window.addEventListener('hashchange', rota);
