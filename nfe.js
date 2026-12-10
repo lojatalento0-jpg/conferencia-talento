@@ -4,17 +4,13 @@ const txt = (el, tag) => ((one(el, tag) || {}).textContent || '').trim();
 const gtin = (v) => (/^\d{8,14}$/.test(v) ? v : null); // drops "SEM GTIN"
 const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
 
-// Accountant's entry guide (Rocha Machado, 28/09/2026). Anything outside it returns null: ask, never guess.
-export function entrada(cfop, cst, chave) {
-  const uf = /^\d{44}$/.test(chave || '') ? (chave.startsWith('42') ? '1' : '2') : null; // 42 = SC
-  if (!uf) return null;
-  const c = /^\d{3}$/.test(cst || '') ? cst : null; // 4 digits = CSOSN, not in the guide
-  const venda = ['5101', '5102', '6101', '6102'].includes(cfop);
-  return {
-    cfop: venda ? uf + '102' : null,
-    cst: c && ['00', '40', '41', '60'].includes(c.slice(1)) ? c : null,
-    outros: cfop === '5102' || cfop === '6102' ? { uso: uf + '556', imob: uf + '551', cst: c ? c[0] + '90' : null } : null,
-  };
+// CST to type on the resale entry, per the accountant's guide (28/09/2026): our view, not a copy of the note.
+// Supplier charged or had charged ICMS-ST (10/30/60/70, CSOSN 201-203/500) -> x60. Origin digit stays.
+// Not covered by the guide -> null: ask, never guess.
+const CST_ENTRADA = { '00': '00', 10: '60', 30: '60', 40: '40', 41: '41', 60: '60', 70: '60', 201: '60', 202: '60', 203: '60', 500: '60' };
+export function cstEntrada(cst) {
+  const m = /^([0-8])(\d{2,3})$/.exec(cst || '');
+  return m && CST_ENTRADA[m[2]] ? m[1] + CST_ENTRADA[m[2]] : null;
 }
 
 export function parseNFe(xmlText) {

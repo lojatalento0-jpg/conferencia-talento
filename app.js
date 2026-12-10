@@ -1,6 +1,6 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=7';
-import { entrada } from './nfe.js?v=2';
+import { api, DEMO, statusItem } from './data.js?v=8';
+import { cstEntrada } from './nfe.js?v=3';
 import { startScanner, feedback } from './scanner.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -168,24 +168,16 @@ async function escolherGrupo(n) {
   if (await tentar(async () => { await api.escolherGrupo(itemId, g.cod_grupo, g.cod_subgrupo); return true; })) { fecharSheet(); await recarregarNota(); }
 }
 
-// accountant's rule by NCM, only for items the store does not have yet
+// sale CST for registering a new product, from the accountant's NCM rule (only for imported goods bought in Brazil)
 function htmlRegra(i) {
-  if (i.codigo_interno || !S.regras) return '';
-  const r = S.regras.get(i.ncm);
-  if (!r) return `<br><small class="c-sem">NCM ${esc(i.ncm || '—')}: sem regra fiscal, perguntar à contabilidade</small>`;
-  return `<br><small><b>NCM ${esc(r.ncm)} · ${esc(r.descricao)}</b><br>Origem: ${esc(r.origem)} · CST ICMS ${esc(r.cst_icms)} · ST: ${esc(r.st)}<br>CFOP venda ${esc(r.cfop_venda)} · PIS ${esc(r.cst_pis)} · COFINS ${esc(r.cst_cofins)}</small>`
-    + (r.dados_adicionais ? `<br><button type="button" class="link" data-act="copiar" data-cod="${esc(r.dados_adicionais)}">Copiar dados adicionais</button>` : '');
+  const r = !i.codigo_interno && S.regras && S.regras.get(i.ncm);
+  return r && /^[12]/.test(i.cst_xml || '') ? `<br><small>No cadastro do produto: CST <b>2${esc(r.cst_icms)}</b></small>` : '';
 }
 
-const pontoCfop = (c) => c[0] + '.' + c.slice(1);
 function htmlEntrada(i) {
-  if (!i.cfop_xml) return '<small>envie o XML de novo para ver</small>';
-  const e = entrada(i.cfop_xml, i.cst_xml, S.nota.chave_nfe);
-  const nota = `<small>na nota: ${esc(i.cfop_xml)} · ${esc(i.cst_xml || '—')}</small>`;
-  if (!e) return nota;
-  const ask = '<small class="c-sem">perguntar</small>';
-  return `CFOP ${e.cfop ? `<b>${pontoCfop(e.cfop)}</b>` : ask}<br>CST ${e.cst ? `<b>${e.cst}</b>` : ask}<br>${nota}`
-    + (e.outros ? `<br><small>Uso/consumo: ${pontoCfop(e.outros.uso)} · Imobilizado: ${pontoCfop(e.outros.imob)}${e.outros.cst ? ' · CST ' + e.outros.cst : ''}</small>` : '');
+  if (!i.cst_xml) return '<small>envie o XML de novo</small>';
+  const c = cstEntrada(i.cst_xml);
+  return c ? `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(c)}" title="Copiar código">${esc(c)} <span aria-hidden="true">⧉</span></button>` : '<span class="c-sem">perguntar</span>';
 }
 
 function htmlEscritorio() {
@@ -207,7 +199,7 @@ function htmlEscritorio() {
       <button type="button" class="btn perigo" data-act="lancada">Marcar nota como lançada</button>
     </div>
     <div class="tabela-wrap"><table class="tabela">
-      <thead><tr><th>Item XML</th><th>Cód. Interno HighSoft</th><th>Grupo / Subgrupo</th><th>Entrada (revenda)</th><th>Qtd XML × Conferida</th><th>Status</th></tr></thead>
+      <thead><tr><th>Item XML</th><th>Cód. Interno HighSoft</th><th>Grupo / Subgrupo</th><th>CST a colocar</th><th>Qtd XML × Conferida</th><th>Status</th></tr></thead>
       <tbody>${linhas}</tbody></table></div>`;
 }
 
