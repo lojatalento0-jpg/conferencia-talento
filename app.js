@@ -1,5 +1,6 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=6';
+import { api, DEMO, statusItem } from './data.js?v=7';
+import { entrada } from './nfe.js?v=2';
 import { startScanner, feedback } from './scanner.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -137,13 +138,13 @@ function htmlItem(i) {
   </article>`;
 }
 
-const ORIGEM = { cadastro: 'do cadastro', escolhido: 'escolhido', sugerido: 'sugestão, confira' };
+const ORIGEM = { cadastro: 'do cadastro', escolhido: 'escolhido', sugerido: 'sugestão, confira', palpite: 'palpite, confira bem', criar: 'não existe ainda: criar no HighSoft' };
 function htmlGrupo(i) {
   const g = S.nota.grupos && S.nota.grupos.get(i.id);
-  const linha = (cod, nome) => `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(cod)}" title="Copiar código">${esc(cod)} <span aria-hidden="true">⧉</span></button> ${esc(nome)}`;
-  const trocar = i.codigo_interno ? '' : `<br><button type="button" class="link" data-act="grupo" data-id="${i.id}">${g && g.cod_grupo ? 'Trocar' : 'Escolher'}</button>`;
+  const linha = (cod, nome) => !cod ? `<b>CRIAR:</b> ${esc(nome)}` : `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(cod)}" title="Copiar código">${esc(cod)} <span aria-hidden="true">⧉</span></button> ${esc(nome)}`;
+  const trocar = i.codigo_interno ? '' : `<br><button type="button" class="link" data-act="grupo" data-id="${i.id}">${g && g.grupo ? 'Trocar' : 'Escolher'}</button>`;
   if (!g) return '<small>carregando…</small>';
-  if (!g.cod_grupo) return '—' + trocar;
+  if (!g.grupo) return '—' + trocar;
   return `${linha(g.cod_grupo, g.grupo)}<br>${linha(g.cod_subgrupo, g.subgrupo)}<br><small>${ORIGEM[g.origem]}</small>${trocar}`;
 }
 async function sheetGrupo(itemId) {
@@ -176,6 +177,17 @@ function htmlRegra(i) {
     + (r.dados_adicionais ? `<br><button type="button" class="link" data-act="copiar" data-cod="${esc(r.dados_adicionais)}">Copiar dados adicionais</button>` : '');
 }
 
+const pontoCfop = (c) => c[0] + '.' + c.slice(1);
+function htmlEntrada(i) {
+  if (!i.cfop_xml) return '<small>envie o XML de novo para ver</small>';
+  const e = entrada(i.cfop_xml, i.cst_xml, S.nota.chave_nfe);
+  const nota = `<small>na nota: ${esc(i.cfop_xml)} · ${esc(i.cst_xml || '—')}</small>`;
+  if (!e) return nota;
+  const ask = '<small class="c-sem">perguntar</small>';
+  return `CFOP ${e.cfop ? `<b>${pontoCfop(e.cfop)}</b>` : ask}<br>CST ${e.cst ? `<b>${e.cst}</b>` : ask}<br>${nota}`
+    + (e.outros ? `<br><small>Uso/consumo: ${pontoCfop(e.outros.uso)} · Imobilizado: ${pontoCfop(e.outros.imob)}${e.outros.cst ? ' · CST ' + e.outros.cst : ''}</small>` : '');
+}
+
 function htmlEscritorio() {
   const linhas = S.nota.itens.map((i) => {
     const st = statusItem(i);
@@ -184,6 +196,7 @@ function htmlEscritorio() {
       <td><b>${i.n_item}.</b> ${esc(i.descricao)}<br><small>Forn. ${esc(i.codigo_produto_fornecedor)} · EAN ${esc(i.ean || '—')}</small>${htmlRegra(i)}${i.foto_url ? '<br>' + htmlFoto(i) : ''}</td>
       <td>${cod}</td>
       <td>${htmlGrupo(i)}</td>
+      <td>${htmlEntrada(i)}</td>
       <td class="num">${fq(i.qtd_xml)} × <b>${fq(i.qtd_conferida)}</b> ${esc(i.unidade)}</td>
       <td><span class="st st-${st.qtd}">${qtdTxt(i)}</span><br><small>${VINC[st.vinc]}</small></td>
     </tr>`;
@@ -194,7 +207,7 @@ function htmlEscritorio() {
       <button type="button" class="btn perigo" data-act="lancada">Marcar nota como lançada</button>
     </div>
     <div class="tabela-wrap"><table class="tabela">
-      <thead><tr><th>Item XML</th><th>Cód. Interno HighSoft</th><th>Grupo / Subgrupo</th><th>Qtd XML × Conferida</th><th>Status</th></tr></thead>
+      <thead><tr><th>Item XML</th><th>Cód. Interno HighSoft</th><th>Grupo / Subgrupo</th><th>Entrada (revenda)</th><th>Qtd XML × Conferida</th><th>Status</th></tr></thead>
       <tbody>${linhas}</tbody></table></div>`;
 }
 
