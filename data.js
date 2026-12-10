@@ -1,0 +1,185 @@
+// Data layer. Two backends with the same API:
+//  - Supabase REST/RPC (contract in schema.sql), no libraries, same pattern as Entregas.
+//  - DEMO: localStorage + sample catalog, used when config.js has demo:true or no keys.
+import { parseNFe } from './nfe.js';
+
+const CFG = window.TALENTO_CFG || {};
+export const DEMO = !!CFG.demo || !CFG.supabaseUrl || !CFG.anonKey;
+export const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+/* ---------------- Supabase ---------------- */
+const SK = 'conf-sessao';
+let sess = null;
+try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) { sess = null; }
+const saveSess = (s) => { sess = s; if (s) localStorage.setItem(SK, JSON.stringify(s)); else localStorage.removeItem(SK); };
+
+async function auth(grant, body) {
+  const r = await fetch(CFG.supabaseUrl + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: CFG.anonKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(grant === 'password' ? 'Login não aceito.' : 'Sessão expirada. Entre de novo.');
+  saveSess(await r.json());
+}
+async function rest(path, opt = {}, retry = true) {
+  const headers = Object.assign({ apikey: CFG.anonKey, Authorization: 'Bearer ' + (sess ? sess.access_token : CFG.anonKey), 'Content-Type': 'application/json' }, opt.headers || {});
+  const r = await fetch(CFG.supabaseUrl + path, Object.assign({}, opt, { headers }));
+  if (r.status === 401 && sess && retry) {
+    try { await auth('refresh_token', { refresh_token: sess.refresh_token }); } catch (e) { saveSess(null); throw e; }
+    return rest(path, opt, false);
+  }
+  if (!r.ok) throw new Error('Servidor respondeu ' + r.status + ': ' + (await r.text()).slice(0, 160));
+  const body = await r.text();
+  return body ? JSON.parse(body) : null;
+}
+const rpc = (fn, args) => rest('/rest/v1/rpc/' + fn, { method: 'POST', body: JSON.stringify(args) });
+
+const FOTOS = 'conferencia-fotos';
+const remote = {
+  logado: () => !!sess,
+  entrar: (email, senha) => auth('password', { email, password: senha }),
+  sair: () => saveSess(null),
+  temAcesso: () => rpc('pode_conferir', {}),
+  ehEscritorio: () => rpc('eh_escritorio', {}),
+  listarNotas: () => rest('/rest/v1/notas_fila?select=*&order=criado_em.desc'),
+  async carregarNota(id) {
+    const [n] = await rest('/rest/v1/notas_recebimento?id=eq.' + encodeURIComponent(id) + '&select=*');
+    const itens = await rest('/rest/v1/notas_recebimento_itens?nota_id=eq.' + encodeURIComponent(id) + '&select=*,produto:produtos(descricao,marca,ean_principal)&order=n_item.asc');
+    const paths = itens.map((i) => i.foto_path).filter(Boolean);
+    if (paths.length) {
+      const urls = await rest('/storage/v1/object/sign/' + FOTOS, { method: 'POST', body: JSON.stringify({ expiresIn: 3600, paths }) });
+      itens.forEach((i) => { const u = urls.find((x) => x.path === i.foto_path); if (u && u.signedURL) i.foto_url = CFG.supabaseUrl + '/storage/v1' + u.signedURL; });
+    }
+    return n ? Object.assign(n, { itens }) : null;
+  },
+  async salvarFoto(item, blob) {
+    const path = item + '/' + Date.now() + '.jpg'; // new name each time: bucket has no overwrite/delete
+    await rest('/storage/v1/object/' + FOTOS + '/' + path, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+    await rest('/rest/v1/notas_recebimento_itens?id=eq.' + encodeURIComponent(item), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ foto_path: path, atualizado_em: new Date().toISOString() }) });
+  },
+  salvarXml: (xml) => rpc('salvar_nota_xml', { nota: parseNFe(xml) }),
+  buscar: (q) => rpc('buscar_produto_rapido', { q, limite: 30 }),
+  leitura: (item, delta) => rpc('registrar_leitura', { item, delta }),
+  vincular: (item, codigo, ean) => rpc('vincular_item', { item, codigo, ean_lido: ean || null }),
+  marcarNovo: (item) => rpc('marcar_produto_novo', { item }),
+  marcarLancada: (id) => rest('/rest/v1/notas_recebimento?id=eq.' + encodeURIComponent(id), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'lancada', lancada_em: new Date().toISOString() }) }),
+};
+
+/* ---------------- DEMO ---------------- */
+const DK = 'conf-demo-v1';
+const SAMPLE_PRODUTOS = [
+  ['10231', 'TUBO PVC SOLDAVEL 50MM 6M', 'TIGRE', '7891960805013', 'BR'],
+  ['10232', 'TUBO PVC SOLDAVEL 25MM 6M', 'TIGRE', '7891960805006', 'BR'],
+  ['10240', 'JOELHO 90 SOLDAVEL 50MM', 'TIGRE', '7891960010127', 'UN'],
+  ['10241', 'JOELHO 90 SOLDAVEL 25MM', 'TIGRE', '7891960010103', 'UN'],
+  ['10310', 'TUBO ESGOTO 100MM 6M', 'AMANCO', '7891234500019', 'BR'],
+  ['20110', 'CIMENTO CP II 50KG', 'VOTORAN', '7896097800017', 'SC'],
+  ['20115', 'ARGAMASSA AC-I 20KG', 'QUARTZOLIT', '7891458000108', 'SC'],
+  ['30500', 'TORNEIRA JARDIM 1/2 METAL', 'DOCOL', '7891234567001', 'UN'],
+  ['30510', 'REGISTRO GAVETA 3/4', 'DOCOL', '7891234567018', 'UN'],
+  ['40001', 'COLA PVC 175G', 'TIGRE', '7891960700011', 'UN'],
+].map(([codigo_interno, descricao, marca, ean_principal, unidade]) => ({ codigo_interno, descricao, marca, ean_principal, unidade }));
+
+const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe42261200000000000191550010000123451000012345" versao="4.00">
+<ide><nNF>12345</nNF><serie>1</serie><dhEmi>2026-12-09T14:10:00-03:00</dhEmi></ide>
+<emit><CNPJ>00000000000191</CNPJ><xNome>DISTRIBUIDORA EXEMPLO LTDA</xNome></emit>
+<det nItem="1"><prod><cProd>TG-50-6</cProd><cEAN>7891960805013</cEAN><xProd>TUBO SOLD 50MM 6M TIGRE</xProd><NCM>39172300</NCM><uCom>BR</uCom><qCom>10.0000</qCom><vUnCom>58.90</vUnCom></prod></det>
+<det nItem="2"><prod><cProd>TG-J90-50</cProd><cEAN>7891960010127</cEAN><xProd>JOELHO 90G SOLD 50 TIGRE</xProd><NCM>39174090</NCM><uCom>UN</uCom><qCom>24.0000</qCom><vUnCom>3.10</vUnCom></prod></det>
+<det nItem="3"><prod><cProd>DC-TJ12</cProd><cEAN>SEM GTIN</cEAN><xProd>TORN JARDIM 1/2 MET DOCOL</xProd><NCM>84818019</NCM><uCom>PC</uCom><qCom>6.0000</qCom><vUnCom>32.00</vUnCom></prod></det>
+<det nItem="4"><prod><cProd>QZ-ACI20</cProd><cEAN>7899999000017</cEAN><xProd>ARGAM ACI CINZA 20KG</xProd><NCM>32149000</NCM><uCom>SC</uCom><qCom>30.0000</qCom><vUnCom>17.50</vUnCom></prod></det>
+<det nItem="5"><prod><cProd>NV-0001</cProd><cEAN>7899999000024</cEAN><xProd>CAIXA DAGUA 500L POLIETILENO</xProd><NCM>39251000</NCM><uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>289.00</vUnCom></prod></det>
+</infNFe></NFe></nfeProc>`;
+
+function dLoad() {
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(DK) || 'null'); } catch (_) { s = null; }
+  if (!s) { s = { produtos: SAMPLE_PRODUTOS, dePara: [], notas: [], seq: 1 }; dSave(s); demo.salvarXml(SAMPLE_XML, s); }
+  return s;
+}
+function dSave(s) { localStorage.setItem(DK, JSON.stringify(s)); }
+const prodDe = (s, cod) => s.produtos.find((p) => p.codigo_interno === cod) || null;
+const comProduto = (s, i) => Object.assign({}, i, { produto: i.codigo_interno ? prodDe(s, i.codigo_interno) : null });
+const delay = (v) => new Promise((ok) => setTimeout(() => ok(v), 60));
+
+const demo = {
+  logado: () => true,
+  entrar: async () => {},
+  sair: () => {},
+  temAcesso: async () => true,
+  ehEscritorio: async () => true,
+  async listarNotas() {
+    const s = dLoad();
+    return delay(s.notas.filter((n) => n.status !== 'lancada').map((n) => Object.assign({}, n, {
+      itens: undefined,
+      total_itens: n.itens.length,
+      vinculados: n.itens.filter((i) => i.codigo_interno || i.produto_novo).length,
+      conferidos: n.itens.filter((i) => i.qtd_conferida >= i.qtd_xml).length,
+    })).sort((a, b) => (a.criado_em < b.criado_em ? 1 : -1)));
+  },
+  async carregarNota(id) {
+    const s = dLoad(); const n = s.notas.find((x) => x.id === id);
+    return delay(n ? Object.assign({}, n, { itens: n.itens.map((i) => comProduto(s, i)) }) : null);
+  },
+  async salvarXml(xml, s0) {
+    const s = s0 || dLoad(); const nf = parseNFe(xml);
+    const ja = s.notas.find((n) => nf.chave_nfe && n.chave_nfe === nf.chave_nfe);
+    if (ja) return ja.id;
+    const id = 'demo-' + Date.now().toString(36);
+    const itens = nf.itens.map((i) => {
+      const dp = s.dePara.find((d) => d.cnpj_fornecedor === nf.cnpj_fornecedor && d.codigo_produto_fornecedor === i.codigo);
+      const de = i.ean && (s.dePara.find((d) => d.ean === i.ean) || s.produtos.find((p) => p.ean_principal === i.ean));
+      return { id: s.seq++, nota_id: id, n_item: i.n_item, codigo_produto_fornecedor: i.codigo, ean: i.ean, descricao: i.descricao, ncm: i.ncm, unidade: i.unidade, qtd_xml: i.qtd, valor_unit: i.valor_unit, qtd_conferida: 0, codigo_interno: dp ? dp.codigo_interno : de ? de.codigo_interno : null, produto_novo: false, vinculo_origem: dp ? 'auto_de_para' : de ? 'auto_ean' : null };
+    });
+    s.notas.push({ id, chave_nfe: nf.chave_nfe, numero: nf.numero, serie: nf.serie, cnpj_fornecedor: nf.cnpj_fornecedor, fornecedor: nf.fornecedor, emitida_em: nf.emitida_em, status: 'pendente', criado_em: new Date().toISOString(), itens });
+    dSave(s); return id;
+  },
+  async buscar(q) {
+    const s = dLoad(); const t = String(q || '').trim();
+    if (!t) return delay([]);
+    const hits = [
+      ...s.produtos.filter((p) => p.ativo !== false && p.ean_principal === t).map((p) => ({ codigo_interno: p.codigo_interno, via: 'ean', rank: 0 })),
+      ...s.dePara.filter((d) => d.ean === t && prodDe(s, d.codigo_interno)?.ativo !== false).map((d) => ({ codigo_interno: d.codigo_interno, via: 'de_para', rank: 1 })),
+      ...s.produtos.filter((p) => p.ativo !== false && p.codigo_interno === t).map((p) => ({ codigo_interno: p.codigo_interno, via: 'codigo_interno', rank: 2 })),
+    ];
+    if (hits.length) {
+      const unique = [...new Map(hits.sort((a, b) => b.rank - a.rank).map((h) => [h.codigo_interno, h])).values()]
+        .sort((a, b) => a.rank - b.rank || a.codigo_interno.localeCompare(b.codigo_interno));
+      return delay(unique.map((h) => Object.assign({ via: h.via }, prodDe(s, h.codigo_interno))).slice(0, 30));
+    }
+    const w = norm(t).split(/\s+/).filter(Boolean);
+    if (!w.length) return [];
+    return delay(s.produtos.filter((p) => { const b = norm([p.codigo_interno, p.descricao, p.marca, p.ean_principal].join(' ')); return w.every((x) => b.includes(x)); })
+      .sort((a, b) => (b.codigo_interno === t) - (a.codigo_interno === t) || a.descricao.length - b.descricao.length).slice(0, 30));
+  },
+  async leitura(itemId, delta) {
+    const s = dLoad(); const n = s.notas.find((x) => x.itens.some((i) => i.id === itemId)); const i = n.itens.find((x) => x.id === itemId);
+    i.qtd_conferida = Math.max(0, i.qtd_conferida + delta); if (n.status === 'pendente') n.status = 'conferindo';
+    dSave(s); return delay(i.qtd_conferida);
+  },
+  async vincular(itemId, codigo, ean) {
+    const s = dLoad(); const n = s.notas.find((x) => x.itens.some((i) => i.id === itemId)); const i = n.itens.find((x) => x.id === itemId);
+    Object.assign(i, { codigo_interno: codigo, produto_novo: false, vinculo_origem: 'manual' });
+    const k = s.dePara.find((d) => d.cnpj_fornecedor === n.cnpj_fornecedor && d.codigo_produto_fornecedor === i.codigo_produto_fornecedor);
+    const row = { cnpj_fornecedor: n.cnpj_fornecedor, codigo_produto_fornecedor: i.codigo_produto_fornecedor, ean: ean || i.ean || (k && k.ean) || null, codigo_interno: codigo };
+    if (k) Object.assign(k, row); else s.dePara.push(row);
+    dSave(s); return delay(null);
+  },
+  async marcarNovo(itemId) {
+    const s = dLoad(); s.notas.forEach((n) => n.itens.forEach((i) => { if (i.id === itemId) Object.assign(i, { produto_novo: true, codigo_interno: null, vinculo_origem: null }); }));
+    dSave(s); return delay(null);
+  },
+  async marcarLancada(id) { const s = dLoad(); const n = s.notas.find((x) => x.id === id); if (n) n.status = 'lancada'; dSave(s); return delay(null); },
+  async salvarFoto(itemId, blob) {
+    const url = await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(blob); });
+    const s = dLoad(); s.notas.forEach((n) => n.itens.forEach((i) => { if (i.id === itemId) i.foto_url = url; }));
+    dSave(s);
+  },
+  resetar() { localStorage.removeItem(DK); },
+};
+
+export const api = DEMO ? demo : remote;
+
+/* ---------------- shared helpers ---------------- */
+export function statusItem(i) {
+  const vinc = i.produto_novo ? 'novo' : i.codigo_interno ? 'vinculado' : 'pendente';
+  const q = Number(i.qtd_conferida) || 0, x = Number(i.qtd_xml) || 0;
+  const qtd = q === 0 ? 'zero' : q < x ? 'falta' : q > x ? 'sobra' : 'ok';
+  return { vinc, qtd };
+}

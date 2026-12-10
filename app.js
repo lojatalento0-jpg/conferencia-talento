@@ -1,0 +1,393 @@
+// Conferência de Entrada — UI. Vanilla ES modules, no build.
+import { api, DEMO, statusItem } from './data.js?v=3';
+import { startScanner, feedback } from './scanner.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+const fq = (n) => Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+const fdata = (s) => { if (!s) return ''; const d = new Date(s); return isNaN(d) ? s : d.toLocaleDateString('pt-BR'); };
+
+const S = { tela: 'fila', aba: 'deposito', filtro: 'todos', notas: null, nota: null, sheet: null, leitor: null };
+const VINC = { vinculado: 'Vinculado', pendente: 'Sem vínculo', novo: 'Produto novo' };
+const qtdTxt = (i) => { const d = Number(i.qtd_conferida) - Number(i.qtd_xml); const st = statusItem(i).qtd; return st === 'ok' ? 'Conferido' : st === 'zero' ? 'Não conferido' : st === 'falta' ? 'Falta ' + fq(-d) : 'Sobra ' + fq(d); };
+
+/* ---------- toast ---------- */
+let toastT = 0;
+function toast(msg, tipo = 'ok') {
+  const t = $('#toast'); t.textContent = msg; t.className = 'toast ' + tipo; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, tipo === 'erro' ? 5000 : 2600);
+}
+async function tentar(fn) { try { return await fn(); } catch (e) { console.error(e); toast(e.message || String(e), 'erro'); return undefined; } }
+
+/* ---------- routing ---------- */
+async function rota() {
+  pararLeitor(); fecharSheet();
+  if (!DEMO && !api.logado()) return telaLogin();
+  if (S.acesso !== true) {
+    S.acesso = await tentar(() => api.temAcesso());
+    if (S.acesso !== true) {
+      $('#voltar').hidden = true; $('#rodape').hidden = true;
+      $('#main').innerHTML = '<div class="login"><h2>Sem acesso</h2><p>Este login não está liberado para a Conferência de Entrada. Peça a liberação ao Joabe.</p><button type="button" class="btn grande" data-act="sair">Entrar com outro login</button></div>';
+      return;
+    }
+  }
+  S.escritorio = (await tentar(() => api.ehEscritorio())) === true;
+  if (!S.escritorio) S.aba = 'deposito';
+  const m = location.hash.match(/^#nota=(.+)$/);
+  if (m) {
+    S.tela = 'nota'; S.nota = null; render();
+    S.nota = await tentar(() => api.carregarNota(decodeURIComponent(m[1])));
+    if (!S.nota) { location.hash = ''; return; }
+  } else {
+    S.tela = 'fila'; S.nota = null; S.notas = null; render();
+    S.notas = (await tentar(() => api.listarNotas())) || [];
+  }
+  render();
+}
+async function recarregarNota() { if (S.nota) { const n = await tentar(() => api.carregarNota(S.nota.id)); if (n) S.nota = n; render(); } }
+
+/* ---------- render ---------- */
+function render() {
+  $('#voltar').hidden = S.tela !== 'nota';
+  $('#titulo').textContent = S.tela === 'nota' && S.nota ? (S.nota.fornecedor || 'Nota') : 'Conferência de Entrada';
+  $('#sub').textContent = S.tela === 'nota' && S.nota ? 'NF ' + S.nota.numero + (S.nota.serie ? ' · série ' + S.nota.serie : '') + ' · ' + fdata(S.nota.emitida_em) : 'Notas a receber';
+  $('#rodape').hidden = !(S.tela === 'nota' && S.nota && S.aba === 'deposito');
+  const main = $('#main');
+  if (S.tela === 'fila') main.innerHTML = htmlFila();
+  else if (!S.nota) main.innerHTML = '<p class="vazio">Carregando…</p>';
+  else main.innerHTML = htmlCabecalhoNota() + (S.aba === 'deposito' ? htmlDeposito() : htmlEscritorio());
+}
+
+function htmlFila() {
+  const acoes = `<section class="acoes">
+    <button type="button" class="btn grande primario" data-act="colar">📋 Colar XML da nota</button>
+    <label class="btn grande">📄 Abrir arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
+  </section>`;
+  if (!S.notas) return acoes + '<p class="vazio">Carregando…</p>';
+  if (!S.notas.length) return acoes + '<p class="vazio">Nenhuma nota pendente. Cole ou abra o XML quando o caminhão chegar.</p>';
+  return acoes + `<h2 class="secao">Notas para conferir (${S.notas.length})</h2>` + S.notas.map((n) => {
+    const vOk = n.vinculados === n.total_itens, cOk = n.conferidos === n.total_itens;
+    return `<button type="button" class="nota-card" data-act="abrir" data-id="${esc(n.id)}">
+      <span class="nc-forn">${esc(n.fornecedor || n.cnpj_fornecedor)}</span>
+      <span class="nc-nf">NF ${esc(n.numero)} · ${esc(fdata(n.emitida_em))} · ${esc(n.status)}</span>
+      <span class="badges"><span class="badge ${vOk ? 'b-ok' : 'b-pend'}">${n.vinculados}/${n.total_itens} vinculados</span><span class="badge ${cOk ? 'b-ok' : 'b-neutro'}">${n.conferidos}/${n.total_itens} conferidos</span></span>
+    </button>`;
+  }).join('');
+}
+
+function contagem(itens) {
+  return { total: itens.length, vinc: itens.filter((i) => i.codigo_interno || i.produto_novo).length, conf: itens.filter((i) => statusItem(i).qtd === 'ok').length };
+}
+function htmlCabecalhoNota() {
+  const c = contagem(S.nota.itens);
+  const abas = `<div class="abas" role="tablist">
+    <button type="button" role="tab" class="aba ${S.aba === 'deposito' ? 'on' : ''}" aria-selected="${S.aba === 'deposito'}" data-act="aba" data-aba="deposito">Depósito</button>
+    <button type="button" role="tab" class="aba ${S.aba === 'escritorio' ? 'on' : ''}" aria-selected="${S.aba === 'escritorio'}" data-act="aba" data-aba="escritorio">Escritório</button>
+  </div>`;
+  return (S.escritorio ? abas : '') + `
+  <div class="placar"><span class="badge ${c.vinc === c.total ? 'b-ok' : 'b-pend'}">${c.vinc}/${c.total} vinculados</span><span class="badge ${c.conf === c.total ? 'b-ok' : 'b-neutro'}">${c.conf}/${c.total} conferidos</span></div>`;
+}
+
+const FILTROS = { todos: 'Todos', semvinc: 'Sem vínculo', falta: 'Faltando', ok: 'Conferidos' };
+function passaFiltro(i) {
+  const st = statusItem(i);
+  if (S.filtro === 'semvinc') return st.vinc === 'pendente';
+  if (S.filtro === 'falta') return st.qtd === 'zero' || st.qtd === 'falta' || st.qtd === 'sobra';
+  if (S.filtro === 'ok') return st.qtd === 'ok';
+  return true;
+}
+function htmlDeposito() {
+  const chips = '<div class="chips">' + Object.keys(FILTROS).map((k) => `<button type="button" class="chip ${S.filtro === k ? 'on' : ''}" data-act="filtro" data-f="${k}">${FILTROS[k]}</button>`).join('') + '</div>';
+  const itens = S.nota.itens.filter(passaFiltro);
+  return chips + (itens.length ? itens.map(htmlItem).join('') : '<p class="vazio">Nenhum item neste filtro.</p>');
+}
+const htmlFoto = (i) => (i.foto_url ? `<a href="${esc(i.foto_url)}" target="_blank" rel="noopener"><img class="foto" src="${esc(i.foto_url)}" alt="Foto do item ${i.n_item}"></a>` : '');
+function htmlItem(i) {
+  const st = statusItem(i);
+  const cod = i.codigo_interno ? `<span class="codigo">#${esc(i.codigo_interno)}</span>` : st.vinc === 'novo' ? '<span class="codigo c-novo">PRODUTO NOVO</span>' : '<span class="codigo c-sem">SEM CÓDIGO</span>';
+  const p = i.produto;
+  return `<article class="item v-${st.vinc} q-${st.qtd}" id="item-${i.id}">
+    <div class="item-top"><span class="nitem">Item ${i.n_item}</span>${cod}</div>
+    <p class="xml-desc">${esc(i.descricao)}</p>
+    <p class="meta">Cód. fornecedor <b>${esc(i.codigo_produto_fornecedor)}</b> · EAN ${esc(i.ean || '—')}</p>
+    ${p ? `<p class="interno">HighSoft: ${esc(p.descricao)}${p.marca ? ' · ' + esc(p.marca) : ''}</p>` : ''}
+    <div class="qtd-row">
+      <button type="button" class="btn-q" data-act="qtd" data-id="${i.id}" data-d="-1" aria-label="Tirar 1">−1</button>
+      <div class="qtd"><b>${fq(i.qtd_conferida)}</b><span> / ${fq(i.qtd_xml)} ${esc(i.unidade)}</span><small>${qtdTxt(i)}</small></div>
+      <button type="button" class="btn-q mais" data-act="qtd" data-id="${i.id}" data-d="1" aria-label="Somar 1">+1</button>
+    </div>
+    ${i.produto_novo ? `<div class="foto-row">${htmlFoto(i)}<label class="btn">📷 ${i.foto_url ? 'Trocar foto' : 'Tirar foto'}<input type="file" accept="image/*" capture="environment" data-foto="${i.id}" hidden></label></div>` : ''}
+    <div class="item-acoes">
+      <button type="button" class="btn" data-act="tudo" data-id="${i.id}">Chegou tudo (${fq(i.qtd_xml)})</button>
+      <button type="button" class="btn ${i.codigo_interno ? '' : 'primario'}" data-act="vincular" data-id="${i.id}">${i.codigo_interno ? 'Trocar vínculo' : 'Vincular'}</button>
+    </div>
+  </article>`;
+}
+
+function htmlEscritorio() {
+  const linhas = S.nota.itens.map((i) => {
+    const st = statusItem(i);
+    const cod = i.codigo_interno ? `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(i.codigo_interno)}" title="Copiar código">${esc(i.codigo_interno)} <span aria-hidden="true">⧉</span></button>` : `<span class="c-${st.vinc === 'novo' ? 'novo' : 'sem'} tag">${VINC[st.vinc]}</span>`;
+    return `<tr class="q-${st.qtd}">
+      <td><b>${i.n_item}.</b> ${esc(i.descricao)}<br><small>Forn. ${esc(i.codigo_produto_fornecedor)} · EAN ${esc(i.ean || '—')}</small>${i.foto_url ? '<br>' + htmlFoto(i) : ''}</td>
+      <td>${cod}</td>
+      <td class="num">${fq(i.qtd_xml)} × <b>${fq(i.qtd_conferida)}</b> ${esc(i.unidade)}</td>
+      <td><span class="st st-${st.qtd}">${qtdTxt(i)}</span><br><small>${VINC[st.vinc]}</small></td>
+    </tr>`;
+  }).join('');
+  return `<div class="escr-acoes">
+      <button type="button" class="btn" data-act="copiar-todos">Copiar todos os códigos</button>
+      <button type="button" class="btn" data-act="recarregar">↻ Atualizar</button>
+      <button type="button" class="btn perigo" data-act="lancada">Marcar nota como lançada</button>
+    </div>
+    <div class="tabela-wrap"><table class="tabela">
+      <thead><tr><th>Item XML</th><th>Cód. Interno HighSoft</th><th>Qtd XML × Conferida</th><th>Status</th></tr></thead>
+      <tbody>${linhas}</tbody></table></div>`;
+}
+
+/* ---------- login ---------- */
+function telaLogin() {
+  $('#voltar').hidden = true; $('#rodape').hidden = true;
+  $('#main').innerHTML = `<form class="login" id="form-login">
+    <h2>Entrar</h2><p class="meta">Use o mesmo login do app da loja.</p>
+    <label>E-mail<input type="email" name="email" autocomplete="username" required></label>
+    <label>Senha<input type="password" name="senha" autocomplete="current-password" required></label>
+    <button class="btn grande primario" type="submit">Entrar</button></form>`;
+}
+
+/* ---------- XML intake ---------- */
+async function salvarXml(xml) {
+  const id = await tentar(() => api.salvarXml(xml));
+  if (id) { fecharSheet(); toast('Nota salva. Itens já conhecidos foram vinculados sozinhos.'); location.hash = '#nota=' + encodeURIComponent(id); }
+}
+function sheetColar() {
+  S.sheet = { modo: 'colar' };
+  abrirSheet(`<h2>Colar XML da nota</h2>
+    <p class="meta">Copie o XML do e-mail ou do portal e cole aqui.</p>
+    <textarea id="xml-txt" rows="8" placeholder="&lt;nfeProc ..."></textarea>
+    <div class="sheet-rodape"><button type="button" class="btn" data-act="fechar">Cancelar</button><button type="button" class="btn primario" data-act="salvar-xml">Salvar nota</button></div>`);
+  $('#xml-txt').focus();
+}
+
+/* ---------- link sheet (option B + scan fallback) ---------- */
+const palavrasIniciais = (d) => String(d || '').split(/\s+/).filter((w) => w.length > 1).slice(0, 2).join(' ');
+function sheetVincular(opts) {
+  const item = opts.itemId ? S.nota.itens.find((i) => i.id === opts.itemId) : null;
+  S.sheet = { modo: 'vincular', itemId: opts.itemId || null, ean: opts.ean || null, deScan: !!opts.deScan, seq: 0 };
+  let topo = '';
+  if (opts.ean) {
+    topo += opts.produto
+      ? `<p class="alerta">Código <b>${esc(opts.ean)}</b> é do produto <b>#${esc(opts.produto.codigo_interno)}</b>, mas nenhum item desta nota está ligado a ele. Escolha o item:</p>`
+      : `<p class="alerta">Código <b>${esc(opts.ean)}</b> não está no cadastro. Escolha o item da nota e o produto da loja:</p>`;
+  }
+  if (item) {
+    topo += `<div class="item-ref"><b>Item ${item.n_item}:</b> ${esc(item.descricao)}<br><small>Forn. ${esc(item.codigo_produto_fornecedor)} · EAN ${esc(item.ean || '—')} · ${fq(item.qtd_xml)} ${esc(item.unidade)}</small></div>`;
+  } else {
+    const ord = S.nota.itens.slice().sort((a, b) => (!!a.codigo_interno - !!b.codigo_interno) || a.n_item - b.n_item);
+    topo += '<fieldset class="escolha"><legend>Qual item da nota é este?</legend>' + ord.map((i) => `<label class="opcao"><input type="radio" name="item-esc" value="${i.id}"><span><b>${i.n_item}.</b> ${esc(i.descricao)} ${i.codigo_interno ? `<small>(já #${esc(i.codigo_interno)})</small>` : '<small class="c-sem-txt">sem vínculo</small>'}</span></label>`).join('') + '</fieldset>';
+  }
+  const q = opts.produto ? opts.produto.codigo_interno : item ? palavrasIniciais(item.descricao) : '';
+  abrirSheet(`<div class="sheet-cab"><h2>Vincular produto</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
+    ${topo}
+    <label class="busca"><span>Buscar produto da loja</span><input type="search" id="busca-q" value="${esc(q)}" placeholder="tubo 50 tigre · código · EAN" autocomplete="off" enterkeyhint="search"></label>
+    <div id="busca-res" class="resultados" aria-live="polite"></div>
+    <div class="sheet-rodape"><button type="button" class="btn" data-act="fechar">Cancelar</button><button type="button" class="btn aviso" data-act="novo">Marcar como Produto Novo</button></div>`);
+  if (q) buscar(q);
+  if (!opts.ean || item) $('#busca-q').focus();
+}
+let buscaT = 0;
+function buscarDebounced(q) { clearTimeout(buscaT); buscaT = setTimeout(() => buscar(q), 200); }
+async function buscar(q) {
+  if (!S.sheet || S.sheet.modo !== 'vincular') return;
+  const seq = ++S.sheet.seq; const box = $('#busca-res');
+  if (!q.trim()) { box.innerHTML = ''; return; }
+  box.innerHTML = '<p class="meta">Buscando…</p>';
+  const r = await tentar(() => api.buscar(q));
+  if (!S.sheet || seq !== S.sheet.seq) return; // stale
+  box.innerHTML = !r || !r.length ? '<p class="meta">Nada encontrado. Tente outras palavras, só a marca, ou o código.</p>' : r.map((p) => `<div class="prod">
+      <span class="codigo">#${esc(p.codigo_interno)}</span>
+      <div class="prod-txt"><b>${esc(p.descricao)}</b><small>${esc(p.marca || '')}${p.ean_principal ? ' · EAN ' + esc(p.ean_principal) : ''}${p.unidade ? ' · ' + esc(p.unidade) : ''}</small></div>
+      <button type="button" class="btn primario" data-act="vinc-prod" data-cod="${esc(p.codigo_interno)}">Vincular</button>
+    </div>`).join('');
+}
+function itemEscolhido() {
+  if (S.sheet.itemId) return S.sheet.itemId;
+  const r = $('input[name="item-esc"]:checked'); return r ? Number(r.value) || r.value : null;
+}
+async function confirmarVinculo(cod) {
+  const id = itemEscolhido();
+  if (!id) { toast('Escolha primeiro qual item da nota é este.', 'erro'); feedback(false); return; }
+  const sh = S.sheet;
+  const ok = await tentar(async () => { await api.vincular(id, cod, sh.ean); if (sh.deScan) await api.leitura(id, 1); return true; });
+  if (!ok) return;
+  fecharSheet(); toast('Item ligado ao #' + cod + '. Da próxima vez entra sozinho.'); feedback(true);
+  await recarregarNota(); marcarItem(id);
+}
+async function marcarNovo() {
+  const id = itemEscolhido();
+  if (!id) { toast('Escolha primeiro qual item da nota é este.', 'erro'); return; }
+  const sh = S.sheet;
+  if (!(await tentar(async () => { await api.marcarNovo(id); if (sh.deScan) await api.leitura(id, 1); return true; }))) return;
+  fecharSheet(); toast('Marcado como produto novo. O escritório cadastra no HighSoft.'); await recarregarNota();
+}
+
+/* ---------- sheet plumbing ---------- */
+function abrirSheet(html) { const s = $('#sheet'); $('#sheet-corpo').innerHTML = html; s.hidden = false; if (S.leitor) S.leitor.pause(true); }
+function fecharSheet() { const s = $('#sheet'); if (s) { s.hidden = true; $('#sheet-corpo').innerHTML = ''; } S.sheet = null; if (S.leitor) S.leitor.pause(false); }
+
+/* ---------- quantities ---------- */
+async function mudarQtd(id, delta) {
+  const i = S.nota.itens.find((x) => x.id === id); if (!i || !delta) return;
+  const novo = await tentar(() => api.leitura(id, delta));
+  if (novo === undefined) return;
+  i.qtd_conferida = Number(novo); render(); marcarItem(id);
+}
+function marcarItem(id) {
+  const el = document.getElementById('item-' + id); if (!el) return;
+  el.classList.remove('pisca'); void el.offsetWidth; el.classList.add('pisca');
+  if (!S.leitor) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+/* ---------- scanner (option A) ---------- */
+async function abrirLeitor() {
+  const ov = $('#leitor'); ov.hidden = false; $('#leitor-msg').textContent = 'Aponte para o código de barras.'; $('#leitor-msg').className = 'leitor-msg';
+  const host = $('#leitor-video'); host.innerHTML = '';
+  try { S.leitor = await startScanner(host, aoLer); }
+  catch (e) { $('#leitor-msg').textContent = 'Câmera indisponível' + (e && (e.message || e.name) ? ' (' + (e.message || e.name) + ')' : typeof e === 'string' ? ' (' + e + ')' : '') + '. Libere a câmera ou digite o código abaixo.'; $('#leitor-msg').className = 'leitor-msg erro'; }
+}
+function pararLeitor() { if (S.leitor) { S.leitor.stop(); S.leitor = null; } const ov = $('#leitor'); if (ov) ov.hidden = true; }
+function msgLeitor(t, tipo) { const m = $('#leitor-msg'); m.textContent = t; m.className = 'leitor-msg ' + (tipo || ''); }
+
+async function aoLer(code, origem = 'scanner') {
+  if (!S.nota || S.sheet) return;
+  const itens = S.nota.itens;
+  const porEan = (c) => itens.filter((i) => i.ean === c || (i.produto && i.produto.ean_principal === c));
+  let cand = origem === 'manual' ? [] : porEan(code);
+  if (new Set(cand.map((i) => i.codigo_interno || 'item:' + i.id)).size > 1) {
+    feedback(false); msgLeitor('Código encontrado em mais de um item da nota. Escolha o item manualmente.', 'erro');
+    return;
+  }
+  let produto = null;
+  if (!cand.length) {
+    msgLeitor('Procurando ' + code + '…');
+    const r = await tentar(() => api.buscar(code));
+    if (r === undefined) return;
+    const exatos = r.filter((p) => p.via !== 'texto');
+    const internos = exatos.filter((p) => p.via === 'codigo_interno');
+    const barras = exatos.filter((p) => p.via === 'ean' || p.via === 'de_para');
+    const matches = origem === 'manual' && internos.length ? internos : barras.length ? barras : internos;
+    if (new Set(matches.map((p) => p.codigo_interno)).size > 1) {
+      feedback(false); msgLeitor('Código de barras ligado a mais de um produto. Selecione o item manualmente.', 'erro');
+      return;
+    }
+    if (!matches.length && r.length) {
+      feedback(false); msgLeitor('Sem código exato. Confira o produto pela busca manual.', 'aviso');
+      return;
+    }
+    if (matches.length) {
+      produto = matches[0];
+      cand = itens.filter((i) => i.codigo_interno === produto.codigo_interno);
+    }
+  }
+  if (!cand.length) {
+    feedback(false); msgLeitor(produto ? 'Produto #' + produto.codigo_interno + ' não ligado a item desta nota.' : 'Código ' + code + ' não cadastrado.', 'erro');
+    sheetVincular({ ean: code, produto, deScan: true });
+    return;
+  }
+  const item = cand.find((i) => Number(i.qtd_conferida) < Number(i.qtd_xml)) || cand[0];
+  if (!item.codigo_interno && !item.produto_novo) {
+    // EAN matches the XML item but item has no internal code yet: count it, then ask for the link.
+    feedback(true); await mudarQtd(item.id, 1);
+    msgLeitor('Item ' + item.n_item + ' contado. Falta vincular ao código da loja.', 'aviso');
+    sheetVincular({ itemId: item.id, ean: code });
+    return;
+  }
+  feedback(true);
+  await mudarQtd(item.id, 1);
+  const st = statusItem(item);
+  const msg = (item.codigo_interno ? '#' + item.codigo_interno : 'Item ' + item.n_item) + '  ' + fq(item.qtd_conferida) + ' / ' + fq(item.qtd_xml) + ' ' + item.unidade + (st.qtd === 'sobra' ? '  — PASSOU DA NOTA!' : '');
+  msgLeitor(msg, st.qtd === 'sobra' ? 'erro' : 'ok');
+  if (st.qtd === 'sobra') feedback(false);
+  // Counted straight from the invoice, without the search: warn if the barcode also belongs to another product.
+  if (origem !== 'manual' && !produto) {
+    const r = await api.buscar(code).catch(() => []);
+    if (r.some((p) => (p.via === 'ean' || p.via === 'de_para') && p.codigo_interno !== item.codigo_interno)) {
+      msgLeitor(msg + ' — código também é de outro produto, confira!', st.qtd === 'sobra' ? 'erro' : 'aviso');
+    }
+  }
+}
+
+/* ---------- photo of a new product ---------- */
+async function salvarFoto(id, file) {
+  toast('Enviando foto…');
+  const ok = await tentar(async () => {
+    const img = await createImageBitmap(file); // shrink before upload: phone photos are several MB
+    const k = Math.min(1, 1280 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.7));
+    await api.salvarFoto(id, blob); return true;
+  });
+  if (!ok) return;
+  toast('Foto salva.'); await recarregarNota();
+}
+
+/* ---------- copy ---------- */
+async function copiar(txt) {
+  try { await navigator.clipboard.writeText(txt); }
+  catch (_) { const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+  toast('Copiado: ' + (txt.length > 40 ? txt.split('\n').length + ' códigos' : txt));
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', async (ev) => {
+  const b = ev.target.closest('[data-act]'); if (!b) return;
+  const a = b.dataset.act, id = b.dataset.id != null ? (DEMO ? Number(b.dataset.id) || b.dataset.id : Number(b.dataset.id)) : null;
+  if (a === 'abrir') location.hash = '#nota=' + encodeURIComponent(b.dataset.id);
+  else if (a === 'colar') sheetColar();
+  else if (a === 'salvar-xml') { const x = $('#xml-txt').value; if (!x.trim()) return toast('Cole o XML primeiro.', 'erro'); salvarXml(x); }
+  else if (a === 'fechar') fecharSheet();
+  else if (a === 'aba') { S.aba = b.dataset.aba; render(); }
+  else if (a === 'filtro') { S.filtro = b.dataset.f; render(); }
+  else if (a === 'qtd') mudarQtd(id, Number(b.dataset.d));
+  else if (a === 'tudo') { const i = S.nota.itens.find((x) => x.id === id); if (i) mudarQtd(id, Number(i.qtd_xml) - Number(i.qtd_conferida)); }
+  else if (a === 'vincular') sheetVincular({ itemId: id });
+  else if (a === 'vinc-prod') confirmarVinculo(b.dataset.cod);
+  else if (a === 'novo') marcarNovo();
+  else if (a === 'copiar') copiar(b.dataset.cod);
+  else if (a === 'copiar-todos') { const c = S.nota.itens.map((i) => i.codigo_interno || '').join('\n'); copiar(c); }
+  else if (a === 'recarregar') recarregarNota();
+  else if (a === 'lancada') {
+    const c = contagem(S.nota.itens);
+    const aviso = c.vinc < c.total || c.conf < c.total ? `Atenção: ${c.total - c.vinc} item(ns) sem vínculo e ${c.total - c.conf} com quantidade diferente.\n\n` : '';
+    if (!confirm(aviso + 'Marcar esta nota como lançada no HighSoft? Ela sai da fila.')) return;
+    if (await tentar(async () => { await api.marcarLancada(S.nota.id); return true; })) { toast('Nota marcada como lançada.'); location.hash = ''; }
+  }
+  else if (a === 'escanear') abrirLeitor();
+  else if (a === 'fechar-leitor') pararLeitor();
+  else if (a === 'manual') { const v = $('#leitor-manual').value.trim(); if (v) { $('#leitor-manual').value = ''; aoLer(v, 'manual'); } }
+  else if (a === 'reset-demo') { if (confirm('Apagar os dados de demonstração e recomeçar?')) { api.resetar(); location.hash = ''; rota(); } }
+  else if (a === 'sair') { api.sair(); S.acesso = undefined; rota(); }
+});
+document.addEventListener('input', (ev) => { if (ev.target.id === 'busca-q') buscarDebounced(ev.target.value); });
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && ev.target.id === 'leitor-manual') { ev.preventDefault(); $('[data-act="manual"]').click(); }
+  if (ev.key === 'Escape' && S.sheet) fecharSheet();
+});
+document.addEventListener('change', async (ev) => {
+  if (ev.target.dataset.foto && ev.target.files[0]) return salvarFoto(Number(ev.target.dataset.foto), ev.target.files[0]);
+  if (ev.target.id !== 'arquivo' || !ev.target.files[0]) return;
+  const f = ev.target.files[0]; ev.target.value = '';
+  salvarXml(await f.text());
+});
+document.addEventListener('submit', async (ev) => {
+  if (ev.target.id !== 'form-login') return;
+  ev.preventDefault(); const fd = new FormData(ev.target);
+  if (await tentar(async () => { await api.entrar(fd.get('email'), fd.get('senha')); return true; })) rota();
+});
+$('#voltar').addEventListener('click', () => { location.hash = ''; });
+window.addEventListener('hashchange', rota);
+
+if (DEMO) $('#demo').hidden = false;
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+rota();
