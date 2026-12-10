@@ -180,12 +180,14 @@ function htmlEntrada(i) {
   return c ? `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(c)}" title="Copiar código">${esc(c)} <span aria-hidden="true">⧉</span></button>` : '<span class="c-sem">perguntar</span>';
 }
 
+const btCopiar = (v, nome) => `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(v)}" aria-label="Copiar ${nome}" title="Copiar ${nome}">⧉</button>`;
+
 function htmlEscritorio() {
   const linhas = S.nota.itens.map((i) => {
     const st = statusItem(i);
     const cod = i.codigo_interno ? `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(i.codigo_interno)}" title="Copiar código">${esc(i.codigo_interno)} <span aria-hidden="true">⧉</span></button>` : `<span class="c-${st.vinc === 'novo' ? 'novo' : 'sem'} tag">${VINC[st.vinc]}</span>`;
     return `<tr class="q-${st.qtd}">
-      <td><b>${i.n_item}.</b> ${esc(i.descricao)}<br><small>Forn. ${esc(i.codigo_produto_fornecedor)} · EAN ${esc(i.ean || '—')}</small>${htmlRegra(i)}${i.foto_url ? '<br>' + htmlFoto(i) : ''}</td>
+      <td><b>${i.n_item}.</b> ${esc(i.descricao)}<span class="refs"><span>Forn. ${esc(i.codigo_produto_fornecedor)} ${btCopiar(i.codigo_produto_fornecedor, 'código do fornecedor')}</span><br><span>EAN ${esc(i.ean || '—')} ${i.ean ? btCopiar(i.ean, 'código de barras') : ''}</span></span>${htmlRegra(i)}${i.foto_url ? '<br>' + htmlFoto(i) : ''}</td>
       <td>${cod}</td>
       <td>${htmlGrupo(i)}</td>
       <td>${htmlEntrada(i)}</td>
