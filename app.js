@@ -1,5 +1,5 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=5';
+import { api, DEMO, statusItem } from './data.js?v=6';
 import { startScanner, feedback } from './scanner.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -43,9 +43,18 @@ async function rota() {
     S.tela = 'fila'; S.nota = null; S.notas = null; render();
     S.notas = (await tentar(() => api.listarNotas())) || [];
   }
-  render();
+  render(); carregarGrupos();
 }
-async function recarregarNota() { if (S.nota) { const n = await tentar(() => api.carregarNota(S.nota.id)); if (n) S.nota = n; render(); } }
+async function recarregarNota() { if (S.nota) { const n = await tentar(() => api.carregarNota(S.nota.id)); if (n) { n.grupos = S.nota.grupos; S.nota = n; } render(); carregarGrupos(); } }
+// office only; loaded after the note so the depot screen never waits for it
+async function carregarGrupos() {
+  const n = S.nota;
+  if (!n || !S.escritorio || S.aba !== 'escritorio') return;
+  const [linhas, regras] = await Promise.all([tentar(() => api.gruposDaNota(n.id)), tentar(() => api.regrasFiscais())]);
+  if (regras) S.regras = new Map(regras.map((r) => [r.ncm, r]));
+  if (linhas && S.nota === n) n.grupos = new Map(linhas.map((l) => [l.item_id, l]));
+  if (S.nota === n) render();
+}
 
 /* ---------- render ---------- */
 function render() {
@@ -128,13 +137,53 @@ function htmlItem(i) {
   </article>`;
 }
 
+const ORIGEM = { cadastro: 'do cadastro', escolhido: 'escolhido', sugerido: 'sugestão, confira' };
+function htmlGrupo(i) {
+  const g = S.nota.grupos && S.nota.grupos.get(i.id);
+  const linha = (cod, nome) => `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(cod)}" title="Copiar código">${esc(cod)} <span aria-hidden="true">⧉</span></button> ${esc(nome)}`;
+  const trocar = i.codigo_interno ? '' : `<br><button type="button" class="link" data-act="grupo" data-id="${i.id}">${g && g.cod_grupo ? 'Trocar' : 'Escolher'}</button>`;
+  if (!g) return '<small>carregando…</small>';
+  if (!g.cod_grupo) return '—' + trocar;
+  return `${linha(g.cod_grupo, g.grupo)}<br>${linha(g.cod_subgrupo, g.subgrupo)}<br><small>${ORIGEM[g.origem]}</small>${trocar}`;
+}
+async function sheetGrupo(itemId) {
+  const lista = await tentar(() => api.listarGrupos());
+  if (!lista) return;
+  if (!lista.length) return toast('A lista de grupos ainda não foi carregada.', 'erro');
+  let html = '', atual = '';
+  lista.forEach((g, n) => {
+    if (g.grupo !== atual) { html += (atual ? '</optgroup>' : '') + `<optgroup label="${esc(g.cod_grupo + ' · ' + g.grupo)}">`; atual = g.grupo; }
+    html += `<option value="${n}">${esc(g.cod_subgrupo + ' · ' + g.subgrupo)}</option>`;
+  });
+  const i = S.nota.itens.find((x) => x.id === itemId);
+  S.sheet = { modo: 'grupo', itemId, lista };
+  abrirSheet(`<h2>Grupo e subgrupo</h2><p class="meta">${esc(i.descricao)}</p>
+    <label>Escolha<select id="grupo-sel" class="grupo-sel"><option value="">Selecione…</option>${html}</optgroup></select></label>
+    <div class="sheet-rodape"><button type="button" class="btn" data-act="fechar">Cancelar</button></div>`);
+}
+async function escolherGrupo(n) {
+  const { itemId, lista } = S.sheet, g = lista[n];
+  if (!g) return;
+  if (await tentar(async () => { await api.escolherGrupo(itemId, g.cod_grupo, g.cod_subgrupo); return true; })) { fecharSheet(); await recarregarNota(); }
+}
+
+// accountant's rule by NCM, only for items the store does not have yet
+function htmlRegra(i) {
+  if (i.codigo_interno || !S.regras) return '';
+  const r = S.regras.get(i.ncm);
+  if (!r) return `<br><small class="c-sem">NCM ${esc(i.ncm || '—')}: sem regra fiscal, perguntar à contabilidade</small>`;
+  return `<br><small><b>NCM ${esc(r.ncm)} · ${esc(r.descricao)}</b><br>Origem: ${esc(r.origem)} · CST ICMS ${esc(r.cst_icms)} · ST: ${esc(r.st)}<br>CFOP venda ${esc(r.cfop_venda)} · PIS ${esc(r.cst_pis)} · COFINS ${esc(r.cst_cofins)}</small>`
+    + (r.dados_adicionais ? `<br><button type="button" class="link" data-act="copiar" data-cod="${esc(r.dados_adicionais)}">Copiar dados adicionais</button>` : '');
+}
+
 function htmlEscritorio() {
   const linhas = S.nota.itens.map((i) => {
     const st = statusItem(i);
     const cod = i.codigo_interno ? `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(i.codigo_interno)}" title="Copiar código">${esc(i.codigo_interno)} <span aria-hidden="true">⧉</span></button>` : `<span class="c-${st.vinc === 'novo' ? 'novo' : 'sem'} tag">${VINC[st.vinc]}</span>`;
     return `<tr class="q-${st.qtd}">
-      <td><b>${i.n_item}.</b> ${esc(i.descricao)}<br><small>Forn. ${esc(i.codigo_produto_fornecedor)} · EAN ${esc(i.ean || '—')}</small>${i.foto_url ? '<br>' + htmlFoto(i) : ''}</td>
+      <td><b>${i.n_item}.</b> ${esc(i.descricao)}<br><small>Forn. ${esc(i.codigo_produto_fornecedor)} · EAN ${esc(i.ean || '—')}</small>${htmlRegra(i)}${i.foto_url ? '<br>' + htmlFoto(i) : ''}</td>
       <td>${cod}</td>
+      <td>${htmlGrupo(i)}</td>
       <td class="num">${fq(i.qtd_xml)} × <b>${fq(i.qtd_conferida)}</b> ${esc(i.unidade)}</td>
       <td><span class="st st-${st.qtd}">${qtdTxt(i)}</span><br><small>${VINC[st.vinc]}</small></td>
     </tr>`;
@@ -145,7 +194,7 @@ function htmlEscritorio() {
       <button type="button" class="btn perigo" data-act="lancada">Marcar nota como lançada</button>
     </div>
     <div class="tabela-wrap"><table class="tabela">
-      <thead><tr><th>Item XML</th><th>Cód. Interno HighSoft</th><th>Qtd XML × Conferida</th><th>Status</th></tr></thead>
+      <thead><tr><th>Item XML</th><th>Cód. Interno HighSoft</th><th>Grupo / Subgrupo</th><th>Qtd XML × Conferida</th><th>Status</th></tr></thead>
       <tbody>${linhas}</tbody></table></div>`;
 }
 
@@ -393,7 +442,7 @@ async function salvarFoto(id, file) {
 async function copiar(txt) {
   try { await navigator.clipboard.writeText(txt); }
   catch (_) { const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
-  toast('Copiado: ' + (txt.length > 40 ? txt.split('\n').length + ' códigos' : txt));
+  toast('Copiado: ' + (txt.includes('\n') ? txt.split('\n').length + ' códigos' : txt.length > 40 ? 'texto' : txt));
 }
 
 /* ---------- events ---------- */
@@ -404,7 +453,7 @@ document.addEventListener('click', async (ev) => {
   else if (a === 'colar') sheetColar();
   else if (a === 'salvar-xml') { const x = $('#xml-txt').value; if (!x.trim()) return toast('Cole o XML primeiro.', 'erro'); salvarXml(x); }
   else if (a === 'fechar') fecharSheet();
-  else if (a === 'aba') { S.aba = b.dataset.aba; render(); }
+  else if (a === 'aba') { S.aba = b.dataset.aba; render(); carregarGrupos(); }
   else if (a === 'filtro') { S.filtro = b.dataset.f; render(); }
   else if (a === 'qtd') mudarQtd(id, Number(b.dataset.d));
   else if (a === 'tudo') { const i = S.nota.itens.find((x) => x.id === id); if (i) mudarQtd(id, Number(i.qtd_xml) - Number(i.qtd_conferida)); }
@@ -412,6 +461,7 @@ document.addEventListener('click', async (ev) => {
   else if (a === 'vinc-prod') confirmarVinculo(b.dataset.cod);
   else if (a === 'novo') marcarNovo();
   else if (a === 'copiar') copiar(b.dataset.cod);
+  else if (a === 'grupo') sheetGrupo(id);
   else if (a === 'copiar-todos') { const c = S.nota.itens.map((i) => i.codigo_interno || '').join('\n'); copiar(c); }
   else if (a === 'recarregar') recarregarNota();
   else if (a === 'terminar') {
@@ -438,6 +488,7 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && S.sheet) fecharSheet();
 });
 document.addEventListener('change', async (ev) => {
+  if (ev.target.id === 'grupo-sel') return escolherGrupo(Number(ev.target.value || -1));
   if (ev.target.dataset.foto && ev.target.files[0]) return salvarFoto(Number(ev.target.dataset.foto), ev.target.files[0]);
   if (ev.target.id !== 'arquivo' || !ev.target.files[0]) return;
   const f = ev.target.files[0]; ev.target.value = '';

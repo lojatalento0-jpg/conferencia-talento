@@ -7,6 +7,11 @@ const CFG = window.TALENTO_CFG || {};
 export const DEMO = !!CFG.demo || !CFG.supabaseUrl || !CFG.anonKey;
 export const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
+const DEMO_GRUPOS = [
+  { cod_grupo: '10', grupo: 'HIDRÁULICA', cod_subgrupo: '1', subgrupo: 'TUBOS' },
+  { cod_grupo: '2', grupo: 'DECORAÇÃO', cod_subgrupo: '15', subgrupo: 'VASOS' },
+];
+
 /* ---------------- Supabase ---------------- */
 const SK = 'conf-sessao';
 let sess = null;
@@ -49,6 +54,10 @@ const remote = {
     }
     return n ? Object.assign(n, { itens }) : null;
   },
+  gruposDaNota: (nota) => rpc('grupos_da_nota', { nota }),
+  regrasFiscais: () => rest('/rest/v1/regras_fiscais?select=*'),
+  listarGrupos: () => rest('/rest/v1/grupos_lista?select=*&order=grupo.asc,subgrupo.asc'),
+  escolherGrupo: (item, cod_grupo, cod_subgrupo) => rest('/rest/v1/notas_recebimento_itens?id=eq.' + encodeURIComponent(item), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ cod_grupo, cod_subgrupo }) }),
   async salvarFoto(item, blob) {
     const path = item + '/' + Date.now() + '.jpg'; // new name each time: bucket has no overwrite/delete
     await rest('/storage/v1/object/' + FOTOS + '/' + path, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
@@ -170,6 +179,16 @@ const demo = {
     const s = dLoad(); s.notas.forEach((n) => n.itens.forEach((i) => { if (i.id === itemId) Object.assign(i, { produto_novo: true, codigo_interno: null, vinculo_origem: null, ean: i.ean || ean || null }); }));
     dSave(s); return delay(null);
   },
+  async gruposDaNota(id) {
+    const n = dLoad().notas.find((x) => x.id === id);
+    return delay((n ? n.itens : []).map((i) => {
+      const g = DEMO_GRUPOS.find((x) => x.cod_grupo === i.cod_grupo && x.cod_subgrupo === i.cod_subgrupo) || DEMO_GRUPOS[0];
+      return Object.assign({ item_id: i.id, origem: i.codigo_interno ? 'cadastro' : i.cod_grupo ? 'escolhido' : 'sugerido' }, g);
+    }));
+  },
+  async regrasFiscais() { return delay([{ ncm: '49019900', descricao: 'Livros (demonstração)', origem: 'a mesma da compra', cst_icms: '41', st: 'não tem', cfop_venda: '5.102', cst_pis: '06', cst_cofins: '06', dados_adicionais: 'Imune de ICMS - art. 150, VI, "d", CF/88.' }]); },
+  async listarGrupos() { return delay(DEMO_GRUPOS); },
+  async escolherGrupo(itemId, cod_grupo, cod_subgrupo) { const s = dLoad(); s.notas.forEach((n) => n.itens.forEach((i) => { if (i.id === itemId) Object.assign(i, { cod_grupo, cod_subgrupo }); })); dSave(s); return delay(null); },
   async terminarConferencia(id) { const s = dLoad(); const n = s.notas.find((x) => x.id === id); if (n) Object.assign(n, { status: 'conferida', conferida_em: new Date().toISOString(), conferida_por: 'Demonstração' }); dSave(s); return delay(null); },
   async marcarLancada(id) { const s = dLoad(); const n = s.notas.find((x) => x.id === id); if (n) n.status = 'lancada'; dSave(s); return delay(null); },
   async salvarFoto(itemId, blob) {
