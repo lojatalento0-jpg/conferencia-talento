@@ -1,5 +1,5 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=3';
+import { api, DEMO, statusItem } from './data.js?v=4';
 import { startScanner, feedback } from './scanner.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -189,9 +189,10 @@ function sheetVincular(opts) {
   const q = opts.produto ? opts.produto.codigo_interno : item ? palavrasIniciais(item.descricao) : '';
   abrirSheet(`<div class="sheet-cab"><h2>Vincular produto</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
     ${topo}
+    <button type="button" class="btn grande aviso" data-act="novo">Não tem na loja: escritório cadastrar</button>
     <label class="busca"><span>Buscar produto da loja</span><input type="search" id="busca-q" value="${esc(q)}" placeholder="tubo 50 tigre · código · EAN" autocomplete="off" enterkeyhint="search"></label>
     <div id="busca-res" class="resultados" aria-live="polite"></div>
-    <div class="sheet-rodape"><button type="button" class="btn" data-act="fechar">Cancelar</button><button type="button" class="btn aviso" data-act="novo">Marcar como Produto Novo</button></div>`);
+    <div class="sheet-rodape"><button type="button" class="btn" data-act="fechar">Cancelar</button></div>`);
   if (q) buscar(q);
   if (!opts.ean || item) $('#busca-q').focus();
 }
@@ -227,8 +228,8 @@ async function marcarNovo() {
   const id = itemEscolhido();
   if (!id) { toast('Escolha primeiro qual item da nota é este.', 'erro'); return; }
   const sh = S.sheet;
-  if (!(await tentar(async () => { await api.marcarNovo(id); if (sh.deScan) await api.leitura(id, 1); return true; }))) return;
-  fecharSheet(); toast('Marcado como produto novo. O escritório cadastra no HighSoft.'); await recarregarNota();
+  if (!(await tentar(async () => { await api.marcarNovo(id, sh.ean); if (sh.deScan) await api.leitura(id, 1); return true; }))) return;
+  fecharSheet(); toast('Enviado para o escritório cadastrar no HighSoft.'); await recarregarNota();
 }
 
 /* ---------- sheet plumbing ---------- */

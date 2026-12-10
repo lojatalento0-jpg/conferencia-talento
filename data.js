@@ -58,7 +58,11 @@ const remote = {
   buscar: (q) => rpc('buscar_produto_rapido', { q, limite: 30 }),
   leitura: (item, delta) => rpc('registrar_leitura', { item, delta }),
   vincular: (item, codigo, ean) => rpc('vincular_item', { item, codigo, ean_lido: ean || null }),
-  marcarNovo: (item) => rpc('marcar_produto_novo', { item }),
+  async marcarNovo(item, ean) {
+    await rpc('marcar_produto_novo', { item });
+    // keep the scanned barcode for the office, never overwriting the one from the XML
+    if (ean) await rest('/rest/v1/notas_recebimento_itens?ean=is.null&id=eq.' + encodeURIComponent(item), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ ean }) });
+  },
   marcarLancada: (id) => rest('/rest/v1/notas_recebimento?id=eq.' + encodeURIComponent(id), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'lancada', lancada_em: new Date().toISOString() }) }),
 };
 
@@ -161,8 +165,8 @@ const demo = {
     if (k) Object.assign(k, row); else s.dePara.push(row);
     dSave(s); return delay(null);
   },
-  async marcarNovo(itemId) {
-    const s = dLoad(); s.notas.forEach((n) => n.itens.forEach((i) => { if (i.id === itemId) Object.assign(i, { produto_novo: true, codigo_interno: null, vinculo_origem: null }); }));
+  async marcarNovo(itemId, ean) {
+    const s = dLoad(); s.notas.forEach((n) => n.itens.forEach((i) => { if (i.id === itemId) Object.assign(i, { produto_novo: true, codigo_interno: null, vinculo_origem: null, ean: i.ean || ean || null }); }));
     dSave(s); return delay(null);
   },
   async marcarLancada(id) { const s = dLoad(); const n = s.notas.find((x) => x.id === id); if (n) n.status = 'lancada'; dSave(s); return delay(null); },
