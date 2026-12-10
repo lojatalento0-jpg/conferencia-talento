@@ -63,6 +63,7 @@ const remote = {
     // keep the scanned barcode for the office, never overwriting the one from the XML
     if (ean) await rest('/rest/v1/notas_recebimento_itens?ean=is.null&id=eq.' + encodeURIComponent(item), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ ean }) });
   },
+  terminarConferencia: (nota) => rpc('terminar_conferencia', { nota }),
   marcarLancada: (id) => rest('/rest/v1/notas_recebimento?id=eq.' + encodeURIComponent(id), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'lancada', lancada_em: new Date().toISOString() }) }),
 };
 
@@ -154,7 +155,7 @@ const demo = {
   },
   async leitura(itemId, delta) {
     const s = dLoad(); const n = s.notas.find((x) => x.itens.some((i) => i.id === itemId)); const i = n.itens.find((x) => x.id === itemId);
-    i.qtd_conferida = Math.max(0, i.qtd_conferida + delta); if (n.status === 'pendente') n.status = 'conferindo';
+    i.qtd_conferida = Math.max(0, i.qtd_conferida + delta); if (n.status === 'pendente' || n.status === 'conferida') n.status = 'conferindo';
     dSave(s); return delay(i.qtd_conferida);
   },
   async vincular(itemId, codigo, ean) {
@@ -169,6 +170,7 @@ const demo = {
     const s = dLoad(); s.notas.forEach((n) => n.itens.forEach((i) => { if (i.id === itemId) Object.assign(i, { produto_novo: true, codigo_interno: null, vinculo_origem: null, ean: i.ean || ean || null }); }));
     dSave(s); return delay(null);
   },
+  async terminarConferencia(id) { const s = dLoad(); const n = s.notas.find((x) => x.id === id); if (n) Object.assign(n, { status: 'conferida', conferida_em: new Date().toISOString(), conferida_por: 'Demonstração' }); dSave(s); return delay(null); },
   async marcarLancada(id) { const s = dLoad(); const n = s.notas.find((x) => x.id === id); if (n) n.status = 'lancada'; dSave(s); return delay(null); },
   async salvarFoto(itemId, blob) {
     const url = await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(blob); });

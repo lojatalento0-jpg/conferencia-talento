@@ -1,5 +1,5 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=4';
+import { api, DEMO, statusItem } from './data.js?v=5';
 import { startScanner, feedback } from './scanner.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -69,7 +69,7 @@ function htmlFila() {
     const vOk = n.vinculados === n.total_itens, cOk = n.conferidos === n.total_itens;
     return `<button type="button" class="nota-card" data-act="abrir" data-id="${esc(n.id)}">
       <span class="nc-forn">${esc(n.fornecedor || n.cnpj_fornecedor)}</span>
-      <span class="nc-nf">NF ${esc(n.numero)} · ${esc(fdata(n.emitida_em))} · ${esc(n.status)}</span>
+      <span class="nc-nf">NF ${esc(n.numero)} · ${esc(fdata(n.emitida_em))} · ${n.status === 'conferida' ? '<b class="c-conferida">✔ conferida</b>' : esc(n.status)}</span>
       <span class="badges"><span class="badge ${vOk ? 'b-ok' : 'b-pend'}">${n.vinculados}/${n.total_itens} vinculados</span><span class="badge ${cOk ? 'b-ok' : 'b-neutro'}">${n.conferidos}/${n.total_itens} conferidos</span></span>
     </button>`;
   }).join('');
@@ -84,7 +84,9 @@ function htmlCabecalhoNota() {
     <button type="button" role="tab" class="aba ${S.aba === 'deposito' ? 'on' : ''}" aria-selected="${S.aba === 'deposito'}" data-act="aba" data-aba="deposito">Depósito</button>
     <button type="button" role="tab" class="aba ${S.aba === 'escritorio' ? 'on' : ''}" aria-selected="${S.aba === 'escritorio'}" data-act="aba" data-aba="escritorio">Escritório</button>
   </div>`;
-  return (S.escritorio ? abas : '') + `
+  const n = S.nota;
+  const feita = n.status === 'conferida' ? `<p class="c-conferida">✔ Conferida${n.conferida_por ? ' por ' + esc(n.conferida_por) : ''}${n.conferida_em ? ' em ' + esc(new Date(n.conferida_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) : ''}</p>` : '';
+  return (S.escritorio ? abas : '') + feita + `
   <div class="placar"><span class="badge ${c.vinc === c.total ? 'b-ok' : 'b-pend'}">${c.vinc}/${c.total} vinculados</span><span class="badge ${c.conf === c.total ? 'b-ok' : 'b-neutro'}">${c.conf}/${c.total} conferidos</span></div>`;
 }
 
@@ -99,7 +101,8 @@ function passaFiltro(i) {
 function htmlDeposito() {
   const chips = '<div class="chips">' + Object.keys(FILTROS).map((k) => `<button type="button" class="chip ${S.filtro === k ? 'on' : ''}" data-act="filtro" data-f="${k}">${FILTROS[k]}</button>`).join('') + '</div>';
   const itens = S.nota.itens.filter(passaFiltro);
-  return chips + (itens.length ? itens.map(htmlItem).join('') : '<p class="vazio">Nenhum item neste filtro.</p>');
+  const fim = S.nota.status === 'conferida' ? '' : '<button type="button" class="btn grande primario" data-act="terminar">✔ Terminei de conferir</button>';
+  return chips + (itens.length ? itens.map(htmlItem).join('') : '<p class="vazio">Nenhum item neste filtro.</p>') + fim;
 }
 const htmlFoto = (i) => (i.foto_url ? `<a href="${esc(i.foto_url)}" target="_blank" rel="noopener"><img class="foto" src="${esc(i.foto_url)}" alt="Foto do item ${i.n_item}"></a>` : '');
 function htmlItem(i) {
@@ -241,7 +244,7 @@ async function mudarQtd(id, delta) {
   const i = S.nota.itens.find((x) => x.id === id); if (!i || !delta) return;
   const novo = await tentar(() => api.leitura(id, delta));
   if (novo === undefined) return;
-  i.qtd_conferida = Number(novo); render(); marcarItem(id);
+  i.qtd_conferida = Number(novo); if (S.nota.status === 'conferida') S.nota.status = 'conferindo'; render(); marcarItem(id);
 }
 function marcarItem(id) {
   const el = document.getElementById('item-' + id); if (!el) return;
@@ -358,6 +361,12 @@ document.addEventListener('click', async (ev) => {
   else if (a === 'copiar') copiar(b.dataset.cod);
   else if (a === 'copiar-todos') { const c = S.nota.itens.map((i) => i.codigo_interno || '').join('\n'); copiar(c); }
   else if (a === 'recarregar') recarregarNota();
+  else if (a === 'terminar') {
+    const c = contagem(S.nota.itens);
+    const aviso = c.conf < c.total ? `Atenção: ${c.total - c.conf} item(ns) não batem com a nota.\n\n` : '';
+    if (!confirm(aviso + 'Terminar a conferência desta nota?')) return;
+    if (await tentar(async () => { await api.terminarConferencia(S.nota.id); return true; })) { toast('Conferência terminada. O escritório já pode ver.'); await recarregarNota(); }
+  }
   else if (a === 'lancada') {
     const c = contagem(S.nota.itens);
     const aviso = c.vinc < c.total || c.conf < c.total ? `Atenção: ${c.total - c.vinc} item(ns) sem vínculo e ${c.total - c.conf} com quantidade diferente.\n\n` : '';
