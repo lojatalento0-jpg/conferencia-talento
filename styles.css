@@ -167,3 +167,7 @@ main { padding: 12px; max-width: 1100px; margin: 0 auto; }
 .receber p { margin: 0; }
 .escr-dica { margin-top: 24px; }
 .sheet label input#nf-num, .sheet label input#nf-ult4 { display: block; width: 100%; min-height: var(--toque); border: 2px solid var(--borda); border-radius: var(--raio); padding: 0 12px; font-size: 22px; margin: 6px 0 4px; }
+
+.enviada { margin: 12px; padding: 14px; border-radius: 10px; background: #e7f6ec; color: #14532d; font-size: 1.05rem; }
+.enviadas { list-style: none; margin: 0; padding: 0 12px; }
+.enviadas li { padding: 10px 0; border-bottom: 1px solid #ddd; }

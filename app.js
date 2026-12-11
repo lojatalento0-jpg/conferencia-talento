@@ -1,6 +1,6 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=9';
-import { cstEntrada, chaveValida, lerChave, soDigitos } from './nfe.js?v=5';
+import { api, DEMO, statusItem } from './data.js?v=10';
+import { cstEntrada, chaveValida, lerChave, soDigitos, parseNFe } from './nfe.js?v=5';
 import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -25,6 +25,9 @@ async function rota() {
   pararLeitor(); fecharSheet();
   if (!DEMO && !api.logado()) { abrirTrava(); return telaLogin(); }
   conferirTrava();
+  // send-only login (owner's mother): paste/attach XML and see the notes sent, nothing else
+  S.xml = (await tentar(() => api.ehXml())) === true;
+  if (S.xml) { S.acesso = true; S.escritorio = false; location.hash = ''; S.tela = 'fila'; S.nota = null; $('#rodape').hidden = true; $('#voltar').hidden = true; S.enviadas = (await tentar(() => api.listarEnviadas())) || []; return render(); }
   if (S.acesso !== true) {
     S.acesso = await tentar(() => api.temAcesso());
     if (S.acesso !== true) {
@@ -60,6 +63,7 @@ async function carregarGrupos() {
 
 /* ---------- render ---------- */
 function render() {
+  if (S.xml) { $('#titulo').textContent = 'Enviar XML da nota'; $('#sub').textContent = 'Só envio de notas'; $('#rodape').hidden = true; $('#voltar').hidden = true; $('#main').innerHTML = htmlEnviar(); return; }
   $('#voltar').hidden = S.tela !== 'nota';
   $('#titulo').textContent = S.tela === 'nota' && S.nota ? (S.nota.fornecedor || 'Nota') : 'Conferência de Entrada';
   $('#sub').textContent = S.tela === 'nota' && S.nota ? 'NF ' + S.nota.numero + (S.nota.serie ? ' · série ' + S.nota.serie : '') + ' · ' + fdata(S.nota.emitida_em) : (S.escritorio ? 'Notas a receber' : 'Receber mercadoria');
@@ -70,6 +74,14 @@ function render() {
   else main.innerHTML = htmlCabecalhoNota() + (S.aba === 'deposito' ? htmlDeposito() : htmlEscritorio());
 }
 
+function htmlEnviar() {
+  const ok = S.enviada ? `<div class="enviada">✔ Nota enviada: <b>NF ${esc(S.enviada.numero)}</b> · ${esc(S.enviada.fornecedor)}</div>` : '';
+  const lista = (S.enviadas || []).map((n) => `<li><b>NF ${esc(n.numero)}</b> · ${esc(n.fornecedor || n.cnpj_fornecedor)}<br><span class="meta">${esc(fdata(n.emitida_em))} · enviada ${esc(fdata(n.criado_em))}</span></li>`).join('');
+  return `${ok}<section class="acoes">
+    <button type="button" class="btn grande primario" data-act="colar">📋 Colar XML da nota</button>
+    <label class="btn grande">📄 Anexar arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
+  </section><h3>Notas enviadas</h3>${lista ? `<ul class="enviadas">${lista}</ul>` : '<p class="vazio">Nenhuma nota enviada ainda.</p>'}`;
+}
 // Depot opens a note only by its access key (DANFE barcode), never from a list: with 5-6 notes loaded it can't pick the wrong one.
 function htmlReceber() {
   return `<section class="receber">
@@ -83,11 +95,11 @@ const notaCard = (n) => {
   const vOk = n.vinculados === n.total_itens, cOk = n.conferidos === n.total_itens;
   return `<button type="button" class="nota-card" data-act="abrir" data-id="${esc(n.id)}">
       <span class="nc-forn">${esc(n.fornecedor || n.cnpj_fornecedor)}</span>
-      <span class="nc-nf">NF ${esc(n.numero)} · ${esc(fdata(n.emitida_em))} · ${n.status === 'conferida' ? '<b class="c-conferida">✔ conferida</b>' : n.status === 'pendente' ? 'aguardando o caminhão' : esc(n.status)}</span>
+      <span class="nc-nf">NF ${esc(n.numero)} · ${esc(fdata(n.emitida_em))} · ${n.status === 'conferida' ? '<b class="c-conferida">✔ conferida</b>' : n.status === 'pendente' ? 'aguardando conferência' : esc(n.status)}</span>
       <span class="badges"><span class="badge ${vOk ? 'b-ok' : 'b-pend'}">${n.vinculados}/${n.total_itens} vinculados</span><span class="badge ${cOk ? 'b-ok' : 'b-neutro'}">${n.conferidos}/${n.total_itens} conferidos</span></span>
     </button>`;
 };
-const GRUPOS_FILA = [['conferindo', 'Em conferência'], ['conferida', 'Conferidas, falta lançar no HighSoft'], ['pendente', 'Aguardando o caminhão']];
+const GRUPOS_FILA = [['conferindo', 'Em conferência'], ['conferida', 'Conferidas, falta lançar no HighSoft'], ['pendente', 'Aguardando conferência']];
 function htmlFila() {
   const colar = `<section class="acoes">
     <button type="button" class="btn grande ${S.escritorio ? 'primario' : ''}" data-act="colar">📋 Colar XML da nota</button>
@@ -286,8 +298,14 @@ setInterval(conferirTrava, 30000);
 
 /* ---------- XML intake ---------- */
 async function salvarXml(xml) {
+  xml = xml.slice(Math.max(0, xml.indexOf('<')), xml.lastIndexOf('>') + 1); // pasted text often carries a BOM, spaces or a stray line around the XML
   const id = await tentar(() => api.salvarXml(xml));
-  if (id) { fecharSheet(); toast('Nota salva. Itens já conhecidos foram vinculados sozinhos.'); location.hash = '#nota=' + encodeURIComponent(id); }
+  if (id && S.xml) {
+    let nf = {}; try { nf = parseNFe(xml); } catch { /* already saved; only the confirmation text is lost */ }
+    fecharSheet(); S.enviada = { numero: nf.numero || '?', fornecedor: nf.fornecedor || nf.cnpj_fornecedor || '' };
+    toast('Nota enviada: NF ' + S.enviada.numero + ' · ' + S.enviada.fornecedor); S.enviadas = (await tentar(() => api.listarEnviadas())) || []; return render();
+  }
+  if (id) { fecharSheet(); toast('Nota salva na lista. Toque nela quando quiser abrir.'); rota(); } // stays on the queue: the owner opens it later
 }
 function sheetColar() {
   S.sheet = { modo: 'colar' };

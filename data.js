@@ -43,6 +43,8 @@ const remote = {
   sair: () => saveSess(null),
   temAcesso: () => rpc('pode_conferir', {}),
   ehEscritorio: () => rpc('eh_escritorio', {}),
+  ehXml: () => rpc('eh_xml', {}),
+  listarEnviadas: () => rest('/rest/v1/notas_recebimento?select=id,numero,fornecedor,cnpj_fornecedor,emitida_em,criado_em&order=criado_em.desc&limit=50'),
   listarNotas: () => rest('/rest/v1/notas_fila?select=*&order=criado_em.desc'),
   async notaPorChave(chave) {
     const [n] = await rest('/rest/v1/notas_recebimento?chave_nfe=eq.' + encodeURIComponent(chave) + '&select=id,numero,serie,fornecedor,status');
@@ -129,6 +131,8 @@ const demo = {
   sair: () => {},
   temAcesso: async () => true,
   ehEscritorio: async () => true,
+  ehXml: async () => /[?&]xml=1/.test(location.search), // demo: add ?xml=1 to see the send-only screen
+  async listarEnviadas() { return dLoad().notas.map((n) => ({ id: n.id, numero: n.numero, fornecedor: n.fornecedor, cnpj_fornecedor: n.cnpj_fornecedor, emitida_em: n.emitida_em, criado_em: n.criado_em })).reverse(); },
   async listarNotas() {
     const s = dLoad();
     return delay(s.notas.filter((n) => n.status !== 'lancada').map((n) => Object.assign({}, n, {
