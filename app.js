@@ -1,7 +1,7 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
 import { api, DEMO, statusItem } from './data.js?v=9';
 import { cstEntrada, chaveValida, lerChave, soDigitos } from './nfe.js?v=4';
-import { startScanner, feedback } from './scanner.js?v=2';
+import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -453,7 +453,7 @@ async function abrirLeitor(modo = 'produto') {
   $('#leitor-titulo').textContent = modo === 'nota' ? 'Ler a nota' : 'Leitor';
   $('#leitor-manual').placeholder = modo === 'nota' ? 'Ou digite o número da nota' : 'Ou digite o código';
   const host = $('#leitor-video'); host.innerHTML = '';
-  try { S.leitor = await startScanner(host, aoLer); }
+  try { S.leitor = await startScanner(host, aoLer, modo === 'nota' ? 2 : 1); }
   catch (e) { $('#leitor-msg').textContent = 'Câmera indisponível' + (e && (e.message || e.name) ? ' (' + (e.message || e.name) + ')' : typeof e === 'string' ? ' (' + e + ')' : '') + '. Libere a câmera ou digite o código abaixo.'; $('#leitor-msg').className = 'leitor-msg erro'; }
 }
 function pararLeitor() { if (S.leitor) { S.leitor.stop(); S.leitor = null; } const ov = $('#leitor'); if (ov) ov.hidden = true; }
@@ -595,6 +595,14 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && S.sheet) fecharSheet();
 });
 document.addEventListener('change', async (ev) => {
+  if (ev.target.id === 'leitor-foto' && ev.target.files[0]) {
+    const f = ev.target.files[0]; ev.target.value = '';
+    msgLeitor('Lendo a foto…');
+    const code = await tentar(() => lerFoto(f));
+    if (code) return aoLer(code);
+    pararLeitor(); await abrirLeitor(S.leitorModo); // the camera app may have frozen the live video
+    return msgLeitor('A foto não deu leitura. Tire outra, com o código inteiro e nítido.', 'erro');
+  }
   if (ev.target.id === 'grupo-sel') return escolherGrupo(Number(ev.target.value || -1));
   if (ev.target.dataset.foto && ev.target.files[0]) return salvarFoto(Number(ev.target.dataset.foto), ev.target.files[0]);
   if (ev.target.id !== 'arquivo' || !ev.target.files[0]) return;

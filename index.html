@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.json?v=1">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=10">
+<link rel="stylesheet" href="styles.css?v=11">
 </head>
 <body>
 <header class="top">
@@ -26,6 +26,7 @@
   <div class="leitor-top"><span id="leitor-titulo">Leitor</span><button type="button" class="btn" data-act="fechar-leitor">Fechar</button></div>
   <div id="leitor-video" class="leitor-video"></div>
   <p id="leitor-msg" class="leitor-msg" role="status"></p>
+  <label class="btn grande leitor-foto">📸 Não leu? Tirar foto do código<input type="file" id="leitor-foto" accept="image/*" capture="environment" hidden></label>
   <div class="leitor-manual"><input id="leitor-manual" inputmode="numeric" placeholder="Ou digite o código" autocomplete="off"><button type="button" class="btn primario" data-act="manual">OK</button></div>
 </div>
 
@@ -37,6 +38,6 @@
 window.addEventListener('error',function(e){var m=document.getElementById('main');if(m)m.insertAdjacentHTML('afterbegin','<p class="erro-app">Erro no app: '+String(e.message||e).replace(/</g,'&lt;')+' (linha '+(e.lineno||'?')+'). Mande um print disso ao Joabe.</p>');});
 </script>
 <script src="config.js?v=1"></script>
-<script type="module" src="app.js?v=15"></script>
+<script type="module" src="app.js?v=16"></script>
 </body>
 </html>

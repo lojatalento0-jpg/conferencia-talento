@@ -124,6 +124,7 @@ main { padding: 12px; max-width: 1100px; margin: 0 auto; }
 .leitor-manual { display: grid; grid-template-columns: 1fr 90px; gap: 8px; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); background: #111; }
 .leitor-manual input { min-height: var(--toque); border-radius: var(--raio); border: 2px solid #fff; padding: 0 12px; font-size: 20px; background: #fff; color: #111; }
 .leitor .btn { background: #fff; color: #111; }
+.leitor-foto { margin: 8px 12px 0; text-align: center; }
 .leitor .btn.primario { background: var(--amarelo); }
 
 /* sheet */

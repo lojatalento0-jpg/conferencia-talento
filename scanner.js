@@ -16,7 +16,7 @@ function loadScript(src) {
 
 // host: empty element; onCode(code) called once per distinct read (same code ignored for 1.5 s).
 // Returns { stop(), pause(bool), engine }.
-export async function startScanner(host, onCode) {
+export async function startScanner(host, onCode, zoom = 1) {
   let last = '', lastAt = 0, paused = false, stopped = false;
   const emit = (raw) => {
     const code = String(raw || '').trim(); const now = Date.now();
@@ -28,7 +28,10 @@ export async function startScanner(host, onCode) {
   if (await nativeOk()) {
     const det = new window.BarcodeDetector({ formats: FORMATS });
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-    stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}); // dense DANFE barcode needs focus
+    // dense DANFE barcode needs focus; zoom lets the phone stay far enough to focus
+    const track = stream.getVideoTracks()[0], max = track.getCapabilities?.().zoom?.max;
+    track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    if (zoom > 1 && max) track.applyConstraints({ advanced: [{ zoom: Math.min(zoom, max) }] }).catch(() => {});
     const v = document.createElement('video'); v.setAttribute('playsinline', ''); v.muted = true; v.srcObject = stream; host.appendChild(v);
     await v.play();
     const loop = async () => {
@@ -46,6 +49,19 @@ export async function startScanner(host, onCode) {
   const q = new H(host.id, { verbose: false, formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF] });
   await q.start({ facingMode: 'environment' }, { videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) }, emit, () => {});
   return { engine: 'html5-qrcode', pause: (p) => { paused = p; }, stop: () => { stopped = true; q.stop().catch(() => {}).finally(() => { host.innerHTML = ''; }); } };
+}
+
+// Still photo from the phone's own camera app: full resolution and real autofocus. Returns the code or ''.
+export async function lerFoto(file) {
+  if (await nativeOk()) {
+    const r = await new window.BarcodeDetector({ formats: FORMATS }).detect(await createImageBitmap(file));
+    return r.length ? r[0].rawValue : '';
+  }
+  await loadScript(CDN);
+  const div = document.createElement('div'); div.id = 'foto-' + Date.now(); div.hidden = true; document.body.appendChild(div);
+  try { return await new window.Html5Qrcode(div.id).scanFile(file, false); }
+  catch (_) { return ''; }
+  finally { div.remove(); }
 }
 
 /* Feedback: short high beep + buzz on hit, low double beep on miss. */
