@@ -9,7 +9,7 @@ const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0;
 // Not covered by the guide -> null: ask, never guess.
 const CST_ENTRADA = { '00': '00', 10: '60', 30: '60', 40: '40', 41: '41', 60: '60', 70: '60', 201: '60', 202: '60', 203: '60', 500: '60' };
 export function cstEntrada(cst) {
-  const m = /^([0-8])(\d{2,3})$/.exec(cst || '');
+  const m = /^([0-2])(\d{2,3})$/.exec(cst || ''); // Talento only uses origins 0-2 (accountant to confirm 5-8)
   return m && CST_ENTRADA[m[2]] ? m[1] + CST_ENTRADA[m[2]] : null;
 }
 

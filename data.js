@@ -1,7 +1,7 @@
 // Data layer. Two backends with the same API:
 //  - Supabase REST/RPC (contract in schema.sql), no libraries, same pattern as Entregas.
 //  - DEMO: localStorage + sample catalog, used when config.js has demo:true or no keys.
-import { parseNFe } from './nfe.js?v=4';
+import { parseNFe } from './nfe.js?v=5';
 
 const CFG = window.TALENTO_CFG || {};
 export const DEMO = !!CFG.demo || !CFG.supabaseUrl || !CFG.anonKey;

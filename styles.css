@@ -166,4 +166,4 @@ main { padding: 12px; max-width: 1100px; margin: 0 auto; }
 .receber h2 { margin: 0; font-size: 22px; }
 .receber p { margin: 0; }
 .escr-dica { margin-top: 24px; }
-.sheet label input#nf-num { display: block; width: 100%; min-height: var(--toque); border: 2px solid var(--borda); border-radius: var(--raio); padding: 0 12px; font-size: 22px; margin: 6px 0 4px; }
+.sheet label input#nf-num, .sheet label input#nf-ult4 { display: block; width: 100%; min-height: var(--toque); border: 2px solid var(--borda); border-radius: var(--raio); padding: 0 12px; font-size: 22px; margin: 6px 0 4px; }

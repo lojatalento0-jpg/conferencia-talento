@@ -1,6 +1,6 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
 import { api, DEMO, statusItem } from './data.js?v=9';
-import { cstEntrada, chaveValida, lerChave, soDigitos } from './nfe.js?v=4';
+import { cstEntrada, chaveValida, lerChave, soDigitos } from './nfe.js?v=5';
 import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -386,7 +386,11 @@ async function abrirPorChave(code) {
   const c = soDigitos(code), agora = Date.now();
   if (c === S.ultimaChave && agora - S.ultimaChaveEm < 5000) return; // camera keeps seeing the same code: answer once
   S.ultimaChave = c; S.ultimaChaveEm = agora;
-  if (c.length && c.length < 8) return abrirPorNumero(c); // too short for a product barcode: invoice number
+  if (c.length && c.length < 8) { // too short for a product barcode: invoice number, or the last 4 digits of the key
+    const r = ((await tentar(() => api.listarNotas())) || []).filter((n) => semZeros(n.numero) === semZeros(c) || (c.length === 4 && fimChave(n, c)));
+    if (r.length === 1) { feedback(true); pararLeitor(); location.hash = '#nota=' + encodeURIComponent(r[0].id); return; }
+    return sheetDigitarNota(c, r.length ? 'Mais de uma nota combina. Preencha os dois campos.' : 'Nenhuma nota com esse dado. Confira.');
+  }
   if (c.length !== 44) {
     feedback(false);
     return msgLeitor(/^\d{8,14}$/.test(c) ? 'Isso é código de produto. Leia o código grande da nota (DANFE).' : 'Não é o código da nota. Leia o código embaixo de CHAVE DE ACESSO.', 'erro');
@@ -404,30 +408,31 @@ async function abrirPorChave(code) {
   location.hash = '#nota=' + encodeURIComponent(n.id);
 }
 
-// Fallback when the barcode won't read: the number alone opens it; supplier is asked only if two notes share the number.
+// Fallback when the barcode won't read: the invoice number OR the last 4 digits of the access key (printed on the DANFE) is enough.
+// If what was typed fits more than one note, the other field is asked so the wrong note can't open.
 const semZeros = (v) => soDigitos(v).replace(/^0+/, '');
-function sheetDigitarNota(num = '', mesmas = []) {
+const fimChave = (n, u) => String(n.chave_nfe || '').endsWith(u);
+function sheetDigitarNota(num = '', aviso = '') {
   pararLeitor();
-  const radios = mesmas.map((n) => `<label class="opcao"><input type="radio" name="nf-forn" value="${esc(n.id)}"><span>${esc(n.fornecedor || n.cnpj_fornecedor)}</span></label>`).join('');
   S.sheet = { modo: 'digitar' };
-  abrirSheet(`<div class="sheet-cab"><h2>Abrir nota pelo número</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
+  abrirSheet(`<div class="sheet-cab"><h2>Abrir nota sem ler o código</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
+    <p class="meta">Preencha um dos dois: o número da nota ou os 4 últimos números da chave de acesso.</p>${aviso ? `<p class="alerta">${esc(aviso)}</p>` : ''}
     <label>Número da nota (NF)<input id="nf-num" inputmode="numeric" autocomplete="off" placeholder="ex.: 12345" value="${esc(num)}"></label>
-    ${radios ? `<fieldset class="escolha"><legend>Duas notas com esse número. Qual o fornecedor?</legend>${radios}</fieldset>` : ''}
+    <label>Ou os 4 últimos números da chave de acesso<input id="nf-ult4" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="últimos 4 números do código grande"></label>
     <div class="sheet-rodape"><button type="button" class="btn primario" data-act="abrir-digitada">Abrir nota</button><button type="button" class="btn" data-act="fechar">Cancelar</button></div>`);
   $('#nf-num').focus();
 }
-async function abrirPorNumero(valor) {
-  const num = semZeros(valor), f = $('input[name="nf-forn"]:checked');
-  if (!num) return toast('Digite o número da nota.', 'erro');
+async function abrirDigitada() {
+  const num = semZeros($('#nf-num').value), ult4 = soDigitos($('#nf-ult4').value);
+  if (!num && ult4.length !== 4) return toast('Digite o número da nota ou os 4 últimos números da chave.', 'erro');
   const notas = await tentar(() => api.listarNotas());
   if (!notas) return;
-  const mesmas = notas.filter((n) => semZeros(n.numero) === num);
-  const n = mesmas.length > 1 ? mesmas.find((x) => f && String(x.id) === f.value) : mesmas[0];
-  if (n) { feedback(true); pararLeitor(); fecharSheet(); location.hash = '#nota=' + encodeURIComponent(n.id); return; }
-  if (mesmas.length) return sheetDigitarNota(num, mesmas);
-  feedback(false); toast('A NF ' + num + ' não está no app. Confira o número ou chame o escritório.', 'erro');
+  const r = notas.filter((x) => (!num || semZeros(x.numero) === num) && (ult4.length !== 4 || fimChave(x, ult4)));
+  if (r.length === 1) { feedback(true); pararLeitor(); fecharSheet(); location.hash = '#nota=' + encodeURIComponent(r[0].id); return; }
+  feedback(false);
+  if (r.length) return sheetDigitarNota(num, 'Mais de uma nota combina. Preencha os dois campos.');
+  toast('Nenhuma nota no app com esse dado. Confira ou chame o escritório.', 'erro');
 }
-const abrirDigitada = () => abrirPorNumero($('#nf-num').value);
 
 // Second lock: a product that isn't on this note means the worker may be on the wrong note.
 function sheetForaDaNota(opts) {
@@ -591,7 +596,7 @@ document.addEventListener('click', async (ev) => {
 document.addEventListener('input', (ev) => { if (ev.target.id === 'busca-q') buscarDebounced(ev.target.value); });
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter' && ev.target.id === 'leitor-manual') { ev.preventDefault(); $('[data-act="manual"]').click(); }
-  if (ev.key === 'Enter' && ev.target.id === 'nf-num') { ev.preventDefault(); abrirDigitada(); }
+  if (ev.key === 'Enter' && (ev.target.id === 'nf-num' || ev.target.id === 'nf-ult4')) { ev.preventDefault(); abrirDigitada(); }
   if (ev.key === 'Escape' && S.sheet) fecharSheet();
 });
 document.addEventListener('change', async (ev) => {
