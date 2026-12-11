@@ -158,3 +158,10 @@ main { padding: 12px; max-width: 1100px; margin: 0 auto; }
 .trava { position: fixed; inset: 0; z-index: 50; overflow: auto; padding: 16px; background: #fff; }
 .trava[hidden] { display: none; }
 .grupo-sel { display: block; width: 100%; min-height: 56px; margin-top: 4px; font-size: 18px; }
+
+/* depot home: open a note only by its DANFE barcode */
+.receber { display: grid; gap: 10px; border: 3px solid #111; border-radius: var(--raio); padding: 14px; margin-bottom: 18px; background: var(--bg2); }
+.receber h2 { margin: 0; font-size: 22px; }
+.receber p { margin: 0; }
+.escr-dica { margin-top: 24px; }
+.sheet label input#nf-num { display: block; width: 100%; min-height: var(--toque); border: 2px solid var(--borda); border-radius: var(--raio); padding: 0 12px; font-size: 22px; margin: 6px 0 4px; }

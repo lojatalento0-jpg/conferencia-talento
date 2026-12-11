@@ -1,5 +1,5 @@
 /* App shell cache (network-first). Supabase data and the CDN scanner fallback are never cached here. */
-const VERSAO = 'talento-conferencia-v11';
+const VERSAO = 'talento-conferencia-v12';
 const ARQUIVOS = ['./', 'index.html', 'styles.css', 'app.js', 'data.js', 'nfe.js', 'scanner.js', 'config.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(ARQUIVOS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSAO).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

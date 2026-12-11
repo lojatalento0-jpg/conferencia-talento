@@ -50,3 +50,17 @@ export function parseNFe(xmlText) {
     itens,
   };
 }
+
+// Access key (chave de acesso) printed as the DANFE's Code-128 barcode: 44 digits, last one = mod-11 check digit.
+// Layout: cUF(2) AAMM(4) CNPJ(14) modelo(2) serie(3) nNF(9) tpEmis(1) cNF(8) DV(1).
+export const soDigitos = (s) => String(s || '').replace(/\D/g, '');
+export function chaveValida(c) {
+  if (!/^\d{44}$/.test(c)) return false;
+  let soma = 0, peso = 2;
+  for (let i = 42; i >= 0; i--) { soma += Number(c[i]) * peso; peso = peso === 9 ? 2 : peso + 1; }
+  const r = soma % 11;
+  return (r < 2 ? 0 : 11 - r) === Number(c[43]);
+}
+export function lerChave(c) {
+  return { cnpj: c.slice(6, 20), modelo: c.slice(20, 22), serie: String(Number(c.slice(22, 25))), numero: String(Number(c.slice(25, 34))) };
+}

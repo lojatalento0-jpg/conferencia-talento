@@ -1,7 +1,7 @@
 // Data layer. Two backends with the same API:
 //  - Supabase REST/RPC (contract in schema.sql), no libraries, same pattern as Entregas.
 //  - DEMO: localStorage + sample catalog, used when config.js has demo:true or no keys.
-import { parseNFe } from './nfe.js?v=3';
+import { parseNFe } from './nfe.js?v=4';
 
 const CFG = window.TALENTO_CFG || {};
 export const DEMO = !!CFG.demo || !CFG.supabaseUrl || !CFG.anonKey;
@@ -44,6 +44,10 @@ const remote = {
   temAcesso: () => rpc('pode_conferir', {}),
   ehEscritorio: () => rpc('eh_escritorio', {}),
   listarNotas: () => rest('/rest/v1/notas_fila?select=*&order=criado_em.desc'),
+  async notaPorChave(chave) {
+    const [n] = await rest('/rest/v1/notas_recebimento?chave_nfe=eq.' + encodeURIComponent(chave) + '&select=id,numero,serie,fornecedor,status');
+    return n || null;
+  },
   async carregarNota(id) {
     const [n] = await rest('/rest/v1/notas_recebimento?id=eq.' + encodeURIComponent(id) + '&select=*');
     const itens = await rest('/rest/v1/notas_recebimento_itens?nota_id=eq.' + encodeURIComponent(id) + '&select=*,produto:produtos(descricao,marca,ean_principal)&order=n_item.asc');
@@ -77,7 +81,7 @@ const remote = {
 };
 
 /* ---------------- DEMO ---------------- */
-const DK = 'conf-demo-v1';
+const DK = 'conf-demo-v2'; // v2: sample access key with a valid check digit
 const SAMPLE_PRODUTOS = [
   ['10231', 'TUBO PVC SOLDAVEL 50MM 6M', 'TIGRE', '7891960805013', 'BR'],
   ['10232', 'TUBO PVC SOLDAVEL 25MM 6M', 'TIGRE', '7891960805006', 'BR'],
@@ -91,7 +95,7 @@ const SAMPLE_PRODUTOS = [
   ['40001', 'COLA PVC 175G', 'TIGRE', '7891960700011', 'UN'],
 ].map(([codigo_interno, descricao, marca, ean_principal, unidade]) => ({ codigo_interno, descricao, marca, ean_principal, unidade }));
 
-const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe42261200000000000191550010000123451000012345" versao="4.00">
+const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe42261200000000000191550010000123451000012340" versao="4.00">
 <ide><nNF>12345</nNF><serie>1</serie><dhEmi>2026-12-09T14:10:00-03:00</dhEmi></ide>
 <emit><CNPJ>00000000000191</CNPJ><xNome>DISTRIBUIDORA EXEMPLO LTDA</xNome></emit>
 <det nItem="1"><prod><cProd>TG-50-6</cProd><cEAN>7891960805013</cEAN><xProd>TUBO SOLD 50MM 6M TIGRE</xProd><NCM>39172300</NCM><uCom>BR</uCom><qCom>10.0000</qCom><vUnCom>58.90</vUnCom></prod></det>
@@ -100,11 +104,18 @@ const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http:/
 <det nItem="4"><prod><cProd>QZ-ACI20</cProd><cEAN>7899999000017</cEAN><xProd>ARGAM ACI CINZA 20KG</xProd><NCM>32149000</NCM><uCom>SC</uCom><qCom>30.0000</qCom><vUnCom>17.50</vUnCom></prod></det>
 <det nItem="5"><prod><cProd>NV-0001</cProd><cEAN>7899999000024</cEAN><xProd>CAIXA DAGUA 500L POLIETILENO</xProd><NCM>39251000</NCM><uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>289.00</vUnCom></prod></det>
 </infNFe></NFe></nfeProc>`;
+// second note, already loaded but truck not arrived: tests that the depot can't open the wrong one
+const SAMPLE_XML_2 = `<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe42261211222333000181550010000007781000077809" versao="4.00">
+<ide><nNF>778</nNF><serie>1</serie><dhEmi>2026-12-10T09:00:00-03:00</dhEmi></ide>
+<emit><CNPJ>11222333000181</CNPJ><xNome>FERRAGENS MODELO LTDA</xNome></emit>
+<det nItem="1"><prod><cProd>CP2-50</cProd><cEAN>7896097800017</cEAN><xProd>CIMENTO CP II 50KG</xProd><NCM>25232910</NCM><uCom>SC</uCom><qCom>40.0000</qCom><vUnCom>36.00</vUnCom></prod></det>
+<det nItem="2"><prod><cProd>COLA175</cProd><cEAN>7891960700011</cEAN><xProd>ADESIVO PVC 175G</xProd><NCM>35069190</NCM><uCom>UN</uCom><qCom>12.0000</qCom><vUnCom>9.80</vUnCom></prod></det>
+</infNFe></NFe></nfeProc>`;
 
 function dLoad() {
   let s = null;
   try { s = JSON.parse(localStorage.getItem(DK) || 'null'); } catch (_) { s = null; }
-  if (!s) { s = { produtos: SAMPLE_PRODUTOS, dePara: [], notas: [], seq: 1 }; dSave(s); demo.salvarXml(SAMPLE_XML, s); }
+  if (!s) { s = { produtos: SAMPLE_PRODUTOS, dePara: [], notas: [], seq: 1 }; dSave(s); demo.salvarXml(SAMPLE_XML, s); demo.salvarXml(SAMPLE_XML_2, s); }
   return s;
 }
 function dSave(s) { localStorage.setItem(DK, JSON.stringify(s)); }
@@ -127,6 +138,10 @@ const demo = {
       conferidos: n.itens.filter((i) => i.qtd_conferida >= i.qtd_xml).length,
     })).sort((a, b) => (a.criado_em < b.criado_em ? 1 : -1)));
   },
+  async notaPorChave(chave) {
+    const n = dLoad().notas.find((x) => x.chave_nfe === chave);
+    return delay(n ? { id: n.id, numero: n.numero, serie: n.serie, fornecedor: n.fornecedor, status: n.status } : null);
+  },
   async carregarNota(id) {
     const s = dLoad(); const n = s.notas.find((x) => x.id === id);
     return delay(n ? Object.assign({}, n, { itens: n.itens.map((i) => comProduto(s, i)) }) : null);
@@ -135,7 +150,7 @@ const demo = {
     const s = s0 || dLoad(); const nf = parseNFe(xml);
     const ja = s.notas.find((n) => nf.chave_nfe && n.chave_nfe === nf.chave_nfe);
     if (ja) return ja.id;
-    const id = 'demo-' + Date.now().toString(36);
+    const id = 'demo-' + Date.now().toString(36) + '-' + s.seq;
     const itens = nf.itens.map((i) => {
       const dp = s.dePara.find((d) => d.cnpj_fornecedor === nf.cnpj_fornecedor && d.codigo_produto_fornecedor === i.codigo);
       const de = i.ean && (s.dePara.find((d) => d.ean === i.ean) || s.produtos.find((p) => p.ean_principal === i.ean));
