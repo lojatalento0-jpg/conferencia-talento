@@ -1,6 +1,6 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=8';
-import { cstEntrada } from './nfe.js?v=3';
+import { api, DEMO, statusItem } from './data.js?v=9';
+import { cstEntrada, chaveValida, lerChave, soDigitos } from './nfe.js?v=4';
 import { startScanner, feedback } from './scanner.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -8,7 +8,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (m) => ({ '&':
 const fq = (n) => Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 const fdata = (s) => { if (!s) return ''; const d = new Date(s); return isNaN(d) ? s : d.toLocaleDateString('pt-BR'); };
 
-const S = { tela: 'fila', aba: 'deposito', filtro: 'todos', notas: null, nota: null, sheet: null, leitor: null };
+const S = { tela: 'fila', aba: 'deposito', filtro: 'todos', notas: null, nota: null, sheet: null, leitor: null, leitorModo: 'produto', foraSeguidos: 0 };
 const VINC = { vinculado: 'Vinculado', pendente: 'Sem vínculo', novo: 'Produto novo' };
 const qtdTxt = (i) => { const d = Number(i.qtd_conferida) - Number(i.qtd_xml); const st = statusItem(i).qtd; return st === 'ok' ? 'Conferido' : st === 'zero' ? 'Não conferido' : st === 'falta' ? 'Falta ' + fq(-d) : 'Sobra ' + fq(d); };
 
@@ -37,14 +37,15 @@ async function rota() {
   if (!S.escritorio) S.aba = 'deposito';
   const m = location.hash.match(/^#nota=(.+)$/);
   if (m) {
-    S.tela = 'nota'; S.nota = null; render();
+    S.tela = 'nota'; S.nota = null; S.foraSeguidos = 0; render();
     S.nota = await tentar(() => api.carregarNota(decodeURIComponent(m[1])));
     if (!S.nota) { location.hash = ''; return; }
   } else {
     S.tela = 'fila'; S.nota = null; S.notas = null; render();
-    S.notas = (await tentar(() => api.listarNotas())) || [];
+    S.notas = S.escritorio ? (await tentar(() => api.listarNotas())) || [] : []; // depot never gets the list
   }
   render(); carregarGrupos();
+  if (S.tela === 'fila' && S.lerNotaDepois) { S.lerNotaDepois = false; abrirLeitor('nota'); }
 }
 async function recarregarNota() { if (S.nota) { const n = await tentar(() => api.carregarNota(S.nota.id)); if (n) { n.grupos = S.nota.grupos; S.nota = n; } render(); carregarGrupos(); } }
 // office only; loaded after the note so the depot screen never waits for it
@@ -61,7 +62,7 @@ async function carregarGrupos() {
 function render() {
   $('#voltar').hidden = S.tela !== 'nota';
   $('#titulo').textContent = S.tela === 'nota' && S.nota ? (S.nota.fornecedor || 'Nota') : 'Conferência de Entrada';
-  $('#sub').textContent = S.tela === 'nota' && S.nota ? 'NF ' + S.nota.numero + (S.nota.serie ? ' · série ' + S.nota.serie : '') + ' · ' + fdata(S.nota.emitida_em) : 'Notas a receber';
+  $('#sub').textContent = S.tela === 'nota' && S.nota ? 'NF ' + S.nota.numero + (S.nota.serie ? ' · série ' + S.nota.serie : '') + ' · ' + fdata(S.nota.emitida_em) : (S.escritorio ? 'Notas a receber' : 'Receber mercadoria');
   $('#rodape').hidden = !(S.tela === 'nota' && S.nota && S.aba === 'deposito');
   const main = $('#main');
   if (S.tela === 'fila') main.innerHTML = htmlFila();
@@ -69,20 +70,36 @@ function render() {
   else main.innerHTML = htmlCabecalhoNota() + (S.aba === 'deposito' ? htmlDeposito() : htmlEscritorio());
 }
 
-function htmlFila() {
-  const acoes = `<section class="acoes">
-    <button type="button" class="btn grande primario" data-act="colar">📋 Colar XML da nota</button>
-    <label class="btn grande">📄 Abrir arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
+// Depot opens a note only by its access key (DANFE barcode), never from a list: with 5-6 notes loaded it can't pick the wrong one.
+function htmlReceber() {
+  return `<section class="receber">
+    <h2>Chegou mercadoria?</h2>
+    <p>Leia o código de barras grande da nota (DANFE), o que fica embaixo de <b>CHAVE DE ACESSO</b>.</p>
+    <button type="button" class="btn grande scan" data-act="ler-nota">📷 Ler código da nota</button>
+    <button type="button" class="btn grande" data-act="digitar-nota">O código não lê? Digitar número da nota</button>
   </section>`;
-  if (!S.notas) return acoes + '<p class="vazio">Carregando…</p>';
-  if (!S.notas.length) return acoes + '<p class="vazio">Nenhuma nota pendente. Cole ou abra o XML quando o caminhão chegar.</p>';
-  return acoes + `<h2 class="secao">Notas para conferir (${S.notas.length})</h2>` + S.notas.map((n) => {
-    const vOk = n.vinculados === n.total_itens, cOk = n.conferidos === n.total_itens;
-    return `<button type="button" class="nota-card" data-act="abrir" data-id="${esc(n.id)}">
+}
+const notaCard = (n) => {
+  const vOk = n.vinculados === n.total_itens, cOk = n.conferidos === n.total_itens;
+  return `<button type="button" class="nota-card" data-act="abrir" data-id="${esc(n.id)}">
       <span class="nc-forn">${esc(n.fornecedor || n.cnpj_fornecedor)}</span>
-      <span class="nc-nf">NF ${esc(n.numero)} · ${esc(fdata(n.emitida_em))} · ${n.status === 'conferida' ? '<b class="c-conferida">✔ conferida</b>' : esc(n.status)}</span>
+      <span class="nc-nf">NF ${esc(n.numero)} · ${esc(fdata(n.emitida_em))} · ${n.status === 'conferida' ? '<b class="c-conferida">✔ conferida</b>' : n.status === 'pendente' ? 'aguardando o caminhão' : esc(n.status)}</span>
       <span class="badges"><span class="badge ${vOk ? 'b-ok' : 'b-pend'}">${n.vinculados}/${n.total_itens} vinculados</span><span class="badge ${cOk ? 'b-ok' : 'b-neutro'}">${n.conferidos}/${n.total_itens} conferidos</span></span>
     </button>`;
+};
+const GRUPOS_FILA = [['conferindo', 'Em conferência'], ['conferida', 'Conferidas, falta lançar no HighSoft'], ['pendente', 'Aguardando o caminhão']];
+function htmlFila() {
+  const colar = `<section class="acoes">
+    <button type="button" class="btn grande ${S.escritorio ? 'primario' : ''}" data-act="colar">📋 Colar XML da nota</button>
+    <label class="btn grande">📄 Abrir arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
+  </section>`;
+  if (!S.escritorio) return htmlReceber() + '<p class="meta escr-dica">Escritório: colar o XML de uma nota nova</p>' + colar;
+  const topo = colar + htmlReceber();
+  if (!S.notas) return topo + '<p class="vazio">Carregando…</p>';
+  if (!S.notas.length) return topo + '<p class="vazio">Nenhuma nota pendente. Cole o XML assim que a nota aparecer no HighSoft.</p>';
+  return topo + GRUPOS_FILA.map(([st, nome]) => {
+    const ns = S.notas.filter((n) => n.status === st);
+    return ns.length ? `<h2 class="secao">${nome} (${ns.length})</h2>` + ns.map(notaCard).join('') : '';
   }).join('');
 }
 
@@ -301,6 +318,7 @@ function sheetVincular(opts) {
   const q = opts.produto ? opts.produto.codigo_interno : item ? palavrasIniciais(item.descricao) : '';
   abrirSheet(`<div class="sheet-cab"><h2>Vincular produto</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
     ${topo}
+    ${opts.deScan && !item ? `<button type="button" class="btn grande" data-act="ler-nota-certa">Não é desta nota (NF ${esc(S.nota.numero)}): ler a nota certa</button>` : ''}
     <button type="button" class="btn grande aviso" data-act="novo">Não tem na loja: escritório cadastrar</button>
     <label class="busca"><span>Buscar produto da loja</span><input type="search" id="busca-q" value="${esc(q)}" placeholder="tubo 50 tigre · código · EAN" autocomplete="off" enterkeyhint="search"></label>
     <div id="busca-res" class="resultados" aria-live="polite"></div>
@@ -333,7 +351,7 @@ async function confirmarVinculo(cod) {
   const sh = S.sheet;
   const ok = await tentar(async () => { await api.vincular(id, cod, sh.ean); if (sh.deScan) await api.leitura(id, 1); return true; });
   if (!ok) return;
-  fecharSheet(); toast('Item ligado ao #' + cod + '. Da próxima vez entra sozinho.'); feedback(true);
+  S.foraSeguidos = 0; fecharSheet(); toast('Item ligado ao #' + cod + '. Da próxima vez entra sozinho.'); feedback(true);
   await recarregarNota(); marcarItem(id);
 }
 async function marcarNovo() {
@@ -361,9 +379,76 @@ function marcarItem(id) {
   if (!S.leitor) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
+/* ---------- open a note by its access key ---------- */
+let buscandoChave = false;
+async function abrirPorChave(code) {
+  if (buscandoChave) return;
+  const c = soDigitos(code), agora = Date.now();
+  if (c === S.ultimaChave && agora - S.ultimaChaveEm < 5000) return; // camera keeps seeing the same code: answer once
+  S.ultimaChave = c; S.ultimaChaveEm = agora;
+  if (c.length !== 44) {
+    feedback(false);
+    return msgLeitor(/^\d{8,14}$/.test(c) ? 'Isso é código de produto. Leia o código grande da nota (DANFE).' : 'Não é o código da nota. Leia o código embaixo de CHAVE DE ACESSO.', 'erro');
+  }
+  if (!chaveValida(c)) { feedback(false); return msgLeitor('Leitura falhou. Leia o código da nota de novo.', 'erro'); }
+  const k = lerChave(c);
+  buscandoChave = true; msgLeitor('Procurando a NF ' + k.numero + '…');
+  const n = await tentar(() => api.notaPorChave(c));
+  buscandoChave = false;
+  if (n === undefined) return;
+  if (!n) { feedback(false); return msgLeitor('A NF ' + k.numero + ' ainda não foi colocada no app. Chame o escritório.', 'erro'); }
+  if (n.status === 'lancada') { feedback(false); return msgLeitor('A NF ' + n.numero + ' já foi lançada no HighSoft. Confira com o escritório.', 'erro'); }
+  feedback(true); pararLeitor();
+  toast('Aberta: NF ' + n.numero + ' · ' + (n.fornecedor || ''));
+  location.hash = '#nota=' + encodeURIComponent(n.id);
+}
+
+// Fallback when the barcode won't read: supplier and number must both match, so a typo can't open another note.
+const semZeros = (v) => soDigitos(v).replace(/^0+/, '');
+async function sheetDigitarNota() {
+  pararLeitor();
+  const notas = await tentar(() => api.listarNotas());
+  if (!notas) return;
+  const forns = [...new Map(notas.map((n) => [n.cnpj_fornecedor, n.fornecedor || n.cnpj_fornecedor])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  S.sheet = { modo: 'digitar', notas };
+  abrirSheet(`<div class="sheet-cab"><h2>Abrir nota sem o código</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
+    <label>Número da nota (NF)<input id="nf-num" inputmode="numeric" autocomplete="off" placeholder="ex.: 12345"></label>
+    ${forns.length ? `<fieldset class="escolha"><legend>Fornecedor (nome no topo da nota)</legend>${forns.map(([cnpj, nome]) => `<label class="opcao"><input type="radio" name="nf-forn" value="${esc(cnpj)}"><span>${esc(nome)}</span></label>`).join('')}</fieldset>` : '<p class="alerta">Nenhuma nota foi colocada no app ainda. Chame o escritório.</p>'}
+    <div class="sheet-rodape"><button type="button" class="btn primario" data-act="abrir-digitada">Abrir nota</button><button type="button" class="btn" data-act="fechar">Cancelar</button></div>`);
+  $('#nf-num').focus();
+}
+function abrirDigitada() {
+  const num = semZeros($('#nf-num').value), f = $('input[name="nf-forn"]:checked');
+  if (!num) return toast('Digite o número da nota.', 'erro');
+  if (!f) return toast('Escolha o fornecedor.', 'erro');
+  const n = S.sheet.notas.find((x) => x.cnpj_fornecedor === f.value && semZeros(x.numero) === num);
+  if (!n) { feedback(false); return toast('A NF ' + num + ' desse fornecedor não está no app. Confira o número ou chame o escritório.', 'erro'); }
+  feedback(true); fecharSheet(); location.hash = '#nota=' + encodeURIComponent(n.id);
+}
+
+// Second lock: a product that isn't on this note means the worker may be on the wrong note.
+function sheetForaDaNota(opts) {
+  const n = S.nota;
+  S.sheet = { modo: 'fora', opts };
+  const oque = opts.produto ? `O produto <b>#${esc(opts.produto.codigo_interno)}</b> ${esc(opts.produto.descricao || '')}` : `O código <b>${esc(opts.ean)}</b>`;
+  const seguidos = S.foraSeguidos >= 2 ? `<p class="alerta"><b>${S.foraSeguidos} produtos seguidos não são desta nota.</b></p>` : '';
+  abrirSheet(`<h2>Esse produto não está nesta nota</h2>${seguidos}
+    <p class="alerta">${oque} não aparece na nota aberta.</p>
+    <div class="item-ref">Confira no papel se a nota é esta:<br><b>NF ${esc(n.numero)} · ${esc(n.fornecedor || n.cnpj_fornecedor)}</b></div>
+    <div class="sheet-rodape">
+      <button type="button" class="btn grande scan" data-act="ler-nota-certa">É outra nota: ler a nota certa</button>
+      ${opts.podeVincular ? '<button type="button" class="btn" data-act="vincular-mesmo">É desta nota: vincular o item</button>' : ''}
+      <button type="button" class="btn" data-act="fechar">Voltar e continuar conferindo</button>
+    </div>`);
+}
+
 /* ---------- scanner (option A) ---------- */
-async function abrirLeitor() {
-  const ov = $('#leitor'); ov.hidden = false; $('#leitor-msg').textContent = 'Aponte para o código de barras.'; $('#leitor-msg').className = 'leitor-msg';
+async function abrirLeitor(modo = 'produto') {
+  S.leitorModo = modo;
+  const ov = $('#leitor'); ov.hidden = false;
+  $('#leitor-msg').textContent = modo === 'nota' ? 'Aponte para o código de barras da nota (DANFE).' : 'Aponte para o código de barras.'; $('#leitor-msg').className = 'leitor-msg';
+  $('#leitor-titulo').textContent = modo === 'nota' ? 'Ler a nota' : 'Leitor';
+  $('#leitor-manual').placeholder = modo === 'nota' ? 'Ou digite os 44 números da chave' : 'Ou digite o código';
   const host = $('#leitor-video'); host.innerHTML = '';
   try { S.leitor = await startScanner(host, aoLer); }
   catch (e) { $('#leitor-msg').textContent = 'Câmera indisponível' + (e && (e.message || e.name) ? ' (' + (e.message || e.name) + ')' : typeof e === 'string' ? ' (' + e + ')' : '') + '. Libere a câmera ou digite o código abaixo.'; $('#leitor-msg').className = 'leitor-msg erro'; }
@@ -372,6 +457,7 @@ function pararLeitor() { if (S.leitor) { S.leitor.stop(); S.leitor = null; } con
 function msgLeitor(t, tipo) { const m = $('#leitor-msg'); m.textContent = t; m.className = 'leitor-msg ' + (tipo || ''); }
 
 async function aoLer(code, origem = 'scanner') {
+  if (S.leitorModo === 'nota') return abrirPorChave(code);
   if (!S.nota || S.sheet) return;
   const itens = S.nota.itens;
   const porEan = (c) => itens.filter((i) => i.ean === c || (i.produto && i.produto.ean_principal === c));
@@ -403,10 +489,15 @@ async function aoLer(code, origem = 'scanner') {
     }
   }
   if (!cand.length) {
-    feedback(false); msgLeitor(produto ? 'Produto #' + produto.codigo_interno + ' não ligado a item desta nota.' : 'Código ' + code + ' não cadastrado.', 'erro');
-    sheetVincular({ ean: code, produto, deScan: true });
+    feedback(false); S.foraSeguidos += 1;
+    msgLeitor(produto ? 'Produto #' + produto.codigo_interno + ' não está nesta nota!' : 'Código ' + code + ' não está nesta nota!', 'erro');
+    // an unlinked item (no barcode in the XML) may still be this product, so linking stays possible while any is left
+    const semVinculo = itens.some((i) => !i.codigo_interno && !i.produto_novo);
+    if ((produto && !semVinculo) || S.foraSeguidos >= 2) sheetForaDaNota({ ean: code, produto, podeVincular: semVinculo });
+    else sheetVincular({ ean: code, produto, deScan: true });
     return;
   }
+  S.foraSeguidos = 0;
   const item = cand.find((i) => Number(i.qtd_conferida) < Number(i.qtd_xml)) || cand[0];
   if (!item.codigo_interno && !item.produto_novo) {
     // EAN matches the XML item but item has no internal code yet: count it, then ask for the link.
@@ -483,7 +574,12 @@ document.addEventListener('click', async (ev) => {
     if (!confirm(aviso + 'Marcar esta nota como lançada no HighSoft? Ela sai da fila.')) return;
     if (await tentar(async () => { await api.marcarLancada(S.nota.id); return true; })) { toast('Nota marcada como lançada.'); location.hash = ''; }
   }
-  else if (a === 'escanear') abrirLeitor();
+  else if (a === 'escanear') abrirLeitor('produto');
+  else if (a === 'ler-nota') abrirLeitor('nota');
+  else if (a === 'digitar-nota') sheetDigitarNota();
+  else if (a === 'abrir-digitada') abrirDigitada();
+  else if (a === 'ler-nota-certa') { fecharSheet(); pararLeitor(); S.lerNotaDepois = true; if (location.hash) location.hash = ''; else rota(); }
+  else if (a === 'vincular-mesmo') { const o = S.sheet.opts; fecharSheet(); sheetVincular({ ean: o.ean, produto: o.produto, deScan: true }); }
   else if (a === 'fechar-leitor') pararLeitor();
   else if (a === 'manual') { const v = $('#leitor-manual').value.trim(); if (v) { $('#leitor-manual').value = ''; aoLer(v, 'manual'); } }
   else if (a === 'reset-demo') { if (confirm('Apagar os dados de demonstração e recomeçar?')) { api.resetar(); location.hash = ''; rota(); } }
@@ -492,6 +588,7 @@ document.addEventListener('click', async (ev) => {
 document.addEventListener('input', (ev) => { if (ev.target.id === 'busca-q') buscarDebounced(ev.target.value); });
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter' && ev.target.id === 'leitor-manual') { ev.preventDefault(); $('[data-act="manual"]').click(); }
+  if (ev.key === 'Enter' && ev.target.id === 'nf-num') { ev.preventDefault(); abrirDigitada(); }
   if (ev.key === 'Escape' && S.sheet) fecharSheet();
 });
 document.addEventListener('change', async (ev) => {
