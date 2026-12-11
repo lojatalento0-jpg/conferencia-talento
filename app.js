@@ -1,7 +1,7 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
 import { api, DEMO, statusItem } from './data.js?v=9';
 import { cstEntrada, chaveValida, lerChave, soDigitos } from './nfe.js?v=4';
-import { startScanner, feedback } from './scanner.js';
+import { startScanner, feedback } from './scanner.js?v=2';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -386,6 +386,7 @@ async function abrirPorChave(code) {
   const c = soDigitos(code), agora = Date.now();
   if (c === S.ultimaChave && agora - S.ultimaChaveEm < 5000) return; // camera keeps seeing the same code: answer once
   S.ultimaChave = c; S.ultimaChaveEm = agora;
+  if (c.length && c.length < 8) return abrirPorNumero(c); // too short for a product barcode: invoice number
   if (c.length !== 44) {
     feedback(false);
     return msgLeitor(/^\d{8,14}$/.test(c) ? 'Isso é código de produto. Leia o código grande da nota (DANFE).' : 'Não é o código da nota. Leia o código embaixo de CHAVE DE ACESSO.', 'erro');
@@ -403,28 +404,30 @@ async function abrirPorChave(code) {
   location.hash = '#nota=' + encodeURIComponent(n.id);
 }
 
-// Fallback when the barcode won't read: supplier and number must both match, so a typo can't open another note.
+// Fallback when the barcode won't read: the number alone opens it; supplier is asked only if two notes share the number.
 const semZeros = (v) => soDigitos(v).replace(/^0+/, '');
-async function sheetDigitarNota() {
+function sheetDigitarNota(num = '', mesmas = []) {
   pararLeitor();
-  const notas = await tentar(() => api.listarNotas());
-  if (!notas) return;
-  const forns = [...new Map(notas.map((n) => [n.cnpj_fornecedor, n.fornecedor || n.cnpj_fornecedor])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  S.sheet = { modo: 'digitar', notas };
-  abrirSheet(`<div class="sheet-cab"><h2>Abrir nota sem o código</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
-    <label>Número da nota (NF)<input id="nf-num" inputmode="numeric" autocomplete="off" placeholder="ex.: 12345"></label>
-    ${forns.length ? `<fieldset class="escolha"><legend>Fornecedor (nome no topo da nota)</legend>${forns.map(([cnpj, nome]) => `<label class="opcao"><input type="radio" name="nf-forn" value="${esc(cnpj)}"><span>${esc(nome)}</span></label>`).join('')}</fieldset>` : '<p class="alerta">Nenhuma nota foi colocada no app ainda. Chame o escritório.</p>'}
+  const radios = mesmas.map((n) => `<label class="opcao"><input type="radio" name="nf-forn" value="${esc(n.id)}"><span>${esc(n.fornecedor || n.cnpj_fornecedor)}</span></label>`).join('');
+  S.sheet = { modo: 'digitar' };
+  abrirSheet(`<div class="sheet-cab"><h2>Abrir nota pelo número</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
+    <label>Número da nota (NF)<input id="nf-num" inputmode="numeric" autocomplete="off" placeholder="ex.: 12345" value="${esc(num)}"></label>
+    ${radios ? `<fieldset class="escolha"><legend>Duas notas com esse número. Qual o fornecedor?</legend>${radios}</fieldset>` : ''}
     <div class="sheet-rodape"><button type="button" class="btn primario" data-act="abrir-digitada">Abrir nota</button><button type="button" class="btn" data-act="fechar">Cancelar</button></div>`);
   $('#nf-num').focus();
 }
-function abrirDigitada() {
-  const num = semZeros($('#nf-num').value), f = $('input[name="nf-forn"]:checked');
+async function abrirPorNumero(valor) {
+  const num = semZeros(valor), f = $('input[name="nf-forn"]:checked');
   if (!num) return toast('Digite o número da nota.', 'erro');
-  if (!f) return toast('Escolha o fornecedor.', 'erro');
-  const n = S.sheet.notas.find((x) => x.cnpj_fornecedor === f.value && semZeros(x.numero) === num);
-  if (!n) { feedback(false); return toast('A NF ' + num + ' desse fornecedor não está no app. Confira o número ou chame o escritório.', 'erro'); }
-  feedback(true); fecharSheet(); location.hash = '#nota=' + encodeURIComponent(n.id);
+  const notas = await tentar(() => api.listarNotas());
+  if (!notas) return;
+  const mesmas = notas.filter((n) => semZeros(n.numero) === num);
+  const n = mesmas.length > 1 ? mesmas.find((x) => f && String(x.id) === f.value) : mesmas[0];
+  if (n) { feedback(true); pararLeitor(); fecharSheet(); location.hash = '#nota=' + encodeURIComponent(n.id); return; }
+  if (mesmas.length) return sheetDigitarNota(num, mesmas);
+  feedback(false); toast('A NF ' + num + ' não está no app. Confira o número ou chame o escritório.', 'erro');
 }
+const abrirDigitada = () => abrirPorNumero($('#nf-num').value);
 
 // Second lock: a product that isn't on this note means the worker may be on the wrong note.
 function sheetForaDaNota(opts) {
@@ -446,9 +449,9 @@ function sheetForaDaNota(opts) {
 async function abrirLeitor(modo = 'produto') {
   S.leitorModo = modo;
   const ov = $('#leitor'); ov.hidden = false;
-  $('#leitor-msg').textContent = modo === 'nota' ? 'Aponte para o código de barras da nota (DANFE).' : 'Aponte para o código de barras.'; $('#leitor-msg').className = 'leitor-msg';
+  $('#leitor-msg').textContent = modo === 'nota' ? 'Aponte para o código da nota e encha a largura da tela com ele.' : 'Aponte para o código de barras.'; $('#leitor-msg').className = 'leitor-msg';
   $('#leitor-titulo').textContent = modo === 'nota' ? 'Ler a nota' : 'Leitor';
-  $('#leitor-manual').placeholder = modo === 'nota' ? 'Ou digite os 44 números da chave' : 'Ou digite o código';
+  $('#leitor-manual').placeholder = modo === 'nota' ? 'Ou digite o número da nota' : 'Ou digite o código';
   const host = $('#leitor-video'); host.innerHTML = '';
   try { S.leitor = await startScanner(host, aoLer); }
   catch (e) { $('#leitor-msg').textContent = 'Câmera indisponível' + (e && (e.message || e.name) ? ' (' + (e.message || e.name) + ')' : typeof e === 'string' ? ' (' + e + ')' : '') + '. Libere a câmera ou digite o código abaixo.'; $('#leitor-msg').className = 'leitor-msg erro'; }

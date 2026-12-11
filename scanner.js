@@ -27,7 +27,8 @@ export async function startScanner(host, onCode) {
 
   if (await nativeOk()) {
     const det = new window.BarcodeDetector({ formats: FORMATS });
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    stream.getVideoTracks()[0].applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}); // dense DANFE barcode needs focus
     const v = document.createElement('video'); v.setAttribute('playsinline', ''); v.muted = true; v.srcObject = stream; host.appendChild(v);
     await v.play();
     const loop = async () => {
@@ -43,7 +44,7 @@ export async function startScanner(host, onCode) {
   const H = window.Html5Qrcode, F = window.Html5QrcodeSupportedFormats;
   host.id = host.id || 'leitor-' + Date.now();
   const q = new H(host.id, { verbose: false, formatsToSupport: [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF] });
-  await q.start({ facingMode: 'environment' }, { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) }, emit, () => {});
+  await q.start({ facingMode: 'environment' }, { videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * 0.85), height: Math.floor(Math.min(h, w) * 0.45) }) }, emit, () => {});
   return { engine: 'html5-qrcode', pause: (p) => { paused = p; }, stop: () => { stopped = true; q.stop().catch(() => {}).finally(() => { host.innerHTML = ''; }); } };
 }
 
