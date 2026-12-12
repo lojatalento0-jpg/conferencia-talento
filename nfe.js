@@ -19,6 +19,9 @@ export function parseNFe(xmlText) {
   const inf = one(doc, 'infNFe');
   if (!inf) throw new Error('Não é um XML de NF-e (falta o bloco infNFe).');
   const ide = one(inf, 'ide'), emit = one(inf, 'emit');
+  const volumes = Array.from(inf.getElementsByTagNameNS('*', 'vol'))
+    .map((vol) => txt(vol, 'qVol'))
+    .filter((value) => /^\d+$/.test(value));
   const chave = (inf.getAttribute('Id') || '').replace(/^NFe/, '') || txt(doc, 'chNFe');
   const itens = Array.from(inf.getElementsByTagNameNS('*', 'det')).map((det) => {
     const p = one(det, 'prod');
@@ -47,6 +50,7 @@ export function parseNFe(xmlText) {
     emitida_em: txt(ide, 'dhEmi') || txt(ide, 'dEmi') || null,
     cnpj_fornecedor: cnpj,
     fornecedor: txt(emit, 'xNome'),
+    volumes: volumes.length ? volumes.reduce((total, value) => total + Number(value), 0) : null,
     itens,
   };
 }

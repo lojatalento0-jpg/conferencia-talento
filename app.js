@@ -1,6 +1,6 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=10';
-import { cstEntrada, chaveValida, lerChave, soDigitos, parseNFe } from './nfe.js?v=5';
+import { api, DEMO, statusItem } from './data.js?v=11';
+import { cstEntrada, chaveValida, lerChave, soDigitos, parseNFe } from './nfe.js?v=6';
 import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -95,7 +95,7 @@ const notaCard = (n) => {
   const vOk = n.vinculados === n.total_itens, cOk = n.conferidos === n.total_itens;
   return `<button type="button" class="nota-card" data-act="abrir" data-id="${esc(n.id)}">
       <span class="nc-forn">${esc(n.fornecedor || n.cnpj_fornecedor)}</span>
-      <span class="nc-nf">NF ${esc(n.numero)} · ${esc(fdata(n.emitida_em))} · ${n.status === 'conferida' ? '<b class="c-conferida">✔ conferida</b>' : n.status === 'pendente' ? 'aguardando conferência' : esc(n.status)}</span>
+      <span class="nc-nf">NF ${esc(n.numero)} · ${esc(fdata(n.emitida_em))} · ${n.volumes != null ? esc(fq(n.volumes)) + ' volume(s) · ' : ''}${n.status === 'conferida' ? '<b class="c-conferida">✔ conferida</b>' : n.status === 'pendente' ? 'aguardando conferência' : esc(n.status)}</span>
       <span class="badges"><span class="badge ${vOk ? 'b-ok' : 'b-pend'}">${n.vinculados}/${n.total_itens} vinculados</span><span class="badge ${cOk ? 'b-ok' : 'b-neutro'}">${n.conferidos}/${n.total_itens} conferidos</span></span>
     </button>`;
 };
@@ -106,7 +106,7 @@ function htmlFila() {
     <label class="btn grande">📄 Abrir arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
   </section>`;
   if (!S.escritorio) return htmlReceber() + '<p class="meta escr-dica">Escritório: colar o XML de uma nota nova</p>' + colar;
-  const topo = colar + htmlReceber();
+  const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar + htmlReceber();
   if (!S.notas) return topo + '<p class="vazio">Carregando…</p>';
   if (!S.notas.length) return topo + '<p class="vazio">Nenhuma nota pendente. Cole o XML assim que a nota aparecer no HighSoft.</p>';
   return topo + GRUPOS_FILA.map(([st, nome]) => {
@@ -147,12 +147,12 @@ function htmlDeposito() {
 const htmlFoto = (i) => (i.foto_url ? `<a href="${esc(i.foto_url)}" target="_blank" rel="noopener"><img class="foto" src="${esc(i.foto_url)}" alt="Foto do item ${i.n_item}"></a>` : '');
 function htmlItem(i) {
   const st = statusItem(i);
-  const cod = i.codigo_interno ? `<span class="codigo">#${esc(i.codigo_interno)}</span>` : st.vinc === 'novo' ? '<span class="codigo c-novo">PRODUTO NOVO</span>' : '<span class="codigo c-sem">SEM CÓDIGO</span>';
+  const cod = i.codigo_interno ? `<span class="codigo">${esc(i.codigo_interno)}</span>` : st.vinc === 'novo' ? '<span class="codigo c-novo">PRODUTO NOVO</span>' : '<span class="codigo c-sem">SEM CÓDIGO</span>';
   const p = i.produto;
   return `<article class="item v-${st.vinc} q-${st.qtd}" id="item-${i.id}">
     <div class="item-top"><span class="nitem">Item ${i.n_item}</span>${cod}</div>
     <p class="xml-desc">${esc(i.descricao)}</p>
-    <p class="meta">Cód. fornecedor <b>${esc(i.codigo_produto_fornecedor)}</b> · EAN ${esc(i.ean || '—')}</p>
+    <p class="meta">Cód. fornecedor <b>${esc(i.codigo_produto_fornecedor)}</b> · EAN <b class="ean">${esc(i.ean || '—')}</b></p>
     ${p ? `<p class="interno">HighSoft: ${esc(p.descricao)}${p.marca ? ' · ' + esc(p.marca) : ''}</p>` : ''}
     <div class="qtd-row">
       <button type="button" class="btn-q" data-act="qtd" data-id="${i.id}" data-d="-1" aria-label="Tirar 1">−1</button>
@@ -305,7 +305,11 @@ async function salvarXml(xml) {
     fecharSheet(); S.enviada = { numero: nf.numero || '?', fornecedor: nf.fornecedor || nf.cnpj_fornecedor || '' };
     toast('Nota enviada: NF ' + S.enviada.numero + ' · ' + S.enviada.fornecedor); S.enviadas = (await tentar(() => api.listarEnviadas())) || []; return render();
   }
-  if (id) { fecharSheet(); toast('Nota salva na lista. Toque nela quando quiser abrir.'); rota(); } // stays on the queue: the owner opens it later
+  if (id) {
+    let nf = {}; try { nf = parseNFe(xml); } catch { /* saved note remains in the queue */ }
+    fecharSheet(); S.importada = { numero: nf.numero || '?', fornecedor: nf.fornecedor || nf.cnpj_fornecedor || '' };
+    await rota();
+  } // stays on the queue: the owner opens it later
 }
 function sheetColar() {
   S.sheet = { modo: 'colar' };
@@ -324,14 +328,14 @@ function sheetVincular(opts) {
   let topo = '';
   if (opts.ean) {
     topo += opts.produto
-      ? `<p class="alerta">Código <b>${esc(opts.ean)}</b> é do produto <b>#${esc(opts.produto.codigo_interno)}</b>, mas nenhum item desta nota está ligado a ele. Escolha o item:</p>`
+      ? `<p class="alerta">Código <b>${esc(opts.ean)}</b> é do produto <b>${esc(opts.produto.codigo_interno)}</b>, mas nenhum item desta nota está ligado a ele. Escolha o item:</p>`
       : `<p class="alerta">Código <b>${esc(opts.ean)}</b> não está no cadastro. Escolha o item da nota e o produto da loja:</p>`;
   }
   if (item) {
     topo += `<div class="item-ref"><b>Item ${item.n_item}:</b> ${esc(item.descricao)}<br><small>Forn. ${esc(item.codigo_produto_fornecedor)} · EAN ${esc(item.ean || '—')} · ${fq(item.qtd_xml)} ${esc(item.unidade)}</small></div>`;
   } else {
     const ord = S.nota.itens.slice().sort((a, b) => (!!a.codigo_interno - !!b.codigo_interno) || a.n_item - b.n_item);
-    topo += '<fieldset class="escolha"><legend>Qual item da nota é este?</legend>' + ord.map((i) => `<label class="opcao"><input type="radio" name="item-esc" value="${i.id}"><span><b>${i.n_item}.</b> ${esc(i.descricao)} ${i.codigo_interno ? `<small>(já #${esc(i.codigo_interno)})</small>` : '<small class="c-sem-txt">sem vínculo</small>'}</span></label>`).join('') + '</fieldset>';
+    topo += '<fieldset class="escolha"><legend>Qual item da nota é este?</legend>' + ord.map((i) => `<label class="opcao"><input type="radio" name="item-esc" value="${i.id}"><span><b>${i.n_item}.</b> ${esc(i.descricao)} ${i.codigo_interno ? `<small>(já ${esc(i.codigo_interno)})</small>` : '<small class="c-sem-txt">sem vínculo</small>'}</span></label>`).join('') + '</fieldset>';
   }
   const q = opts.produto ? opts.produto.codigo_interno : item ? palavrasIniciais(item.descricao) : '';
   abrirSheet(`<div class="sheet-cab"><h2>Vincular produto</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
@@ -354,7 +358,7 @@ async function buscar(q) {
   const r = await tentar(() => api.buscar(q));
   if (!S.sheet || seq !== S.sheet.seq) return; // stale
   box.innerHTML = !r || !r.length ? '<p class="meta">Nada encontrado. Tente outras palavras, só a marca, ou o código.</p>' : r.map((p) => `<div class="prod">
-      <span class="codigo">#${esc(p.codigo_interno)}</span>
+      <span class="codigo">${esc(p.codigo_interno)}</span>
       <div class="prod-txt"><b>${esc(p.descricao)}</b><small>${esc(p.marca || '')}${p.ean_principal ? ' · EAN ' + esc(p.ean_principal) : ''}${p.unidade ? ' · ' + esc(p.unidade) : ''}</small></div>
       <button type="button" class="btn primario" data-act="vinc-prod" data-cod="${esc(p.codigo_interno)}">Vincular</button>
     </div>`).join('');
@@ -456,7 +460,7 @@ async function abrirDigitada() {
 function sheetForaDaNota(opts) {
   const n = S.nota;
   S.sheet = { modo: 'fora', opts };
-  const oque = opts.produto ? `O produto <b>#${esc(opts.produto.codigo_interno)}</b> ${esc(opts.produto.descricao || '')}` : `O código <b>${esc(opts.ean)}</b>`;
+  const oque = opts.produto ? `O produto <b>${esc(opts.produto.codigo_interno)}</b> ${esc(opts.produto.descricao || '')}` : `O código <b>${esc(opts.ean)}</b>`;
   const seguidos = S.foraSeguidos >= 2 ? `<p class="alerta"><b>${S.foraSeguidos} produtos seguidos não são desta nota.</b></p>` : '';
   abrirSheet(`<h2>Esse produto não está nesta nota</h2>${seguidos}
     <p class="alerta">${oque} não aparece na nota aberta.</p>
@@ -516,7 +520,7 @@ async function aoLer(code, origem = 'scanner') {
   }
   if (!cand.length) {
     feedback(false); S.foraSeguidos += 1;
-    msgLeitor(produto ? 'Produto #' + produto.codigo_interno + ' não está nesta nota!' : 'Código ' + code + ' não está nesta nota!', 'erro');
+    msgLeitor(produto ? 'Produto ' + produto.codigo_interno + ' não está nesta nota!' : 'Código ' + code + ' não está nesta nota!', 'erro');
     // an unlinked item (no barcode in the XML) may still be this product, so linking stays possible while any is left
     const semVinculo = itens.some((i) => !i.codigo_interno && !i.produto_novo);
     if ((produto && !semVinculo) || S.foraSeguidos >= 2) sheetForaDaNota({ ean: code, produto, podeVincular: semVinculo });
@@ -535,7 +539,7 @@ async function aoLer(code, origem = 'scanner') {
   feedback(true);
   await mudarQtd(item.id, 1);
   const st = statusItem(item);
-  const msg = (item.codigo_interno ? '#' + item.codigo_interno : 'Item ' + item.n_item) + '  ' + fq(item.qtd_conferida) + ' / ' + fq(item.qtd_xml) + ' ' + item.unidade + (st.qtd === 'sobra' ? '  — PASSOU DA NOTA!' : '');
+  const msg = (item.codigo_interno ? item.codigo_interno : 'Item ' + item.n_item) + '  ' + fq(item.qtd_conferida) + ' / ' + fq(item.qtd_xml) + ' ' + item.unidade + (st.qtd === 'sobra' ? '  — PASSOU DA NOTA!' : '');
   msgLeitor(msg, st.qtd === 'sobra' ? 'erro' : 'ok');
   if (st.qtd === 'sobra') feedback(false);
   // Counted straight from the invoice, without the search: warn if the barcode also belongs to another product.

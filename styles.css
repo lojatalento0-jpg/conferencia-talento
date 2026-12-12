@@ -171,3 +171,20 @@ main { padding: 12px; max-width: 1100px; margin: 0 auto; }
 .enviada { margin: 12px; padding: 14px; border-radius: 10px; background: #e7f6ec; color: #14532d; font-size: 1.05rem; }
 .enviadas { list-style: none; margin: 0; padding: 0 12px; }
 .enviadas li { padding: 10px 0; border-bottom: 1px solid #ddd; }
+
+.ean { font-weight: 900; font-variant-numeric: tabular-nums; color: #111; }
+@media (max-width: 600px) {
+  body { font-size: 16px; }
+  .top h1 { font-size: 17px; }
+  .top .sub, .meta { font-size: 14px; }
+  h2 { font-size: 18px; }
+  .receber h2 { font-size: 20px; }
+  .btn.grande { font-size: 17px; }
+  .btn.scan { font-size: 18px; }
+  .nc-forn, .xml-desc { font-size: 16px; }
+  .nc-nf, .badge { font-size: 14px; }
+  .codigo { font-size: 21px; }
+  .qtd b { font-size: 27px; }
+  .qtd span { font-size: 16px; }
+  .leitor-msg { font-size: 19px; }
+}

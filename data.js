@@ -160,7 +160,7 @@ const demo = {
       const de = i.ean && (s.dePara.find((d) => d.ean === i.ean) || s.produtos.find((p) => p.ean_principal === i.ean));
       return { id: s.seq++, nota_id: id, n_item: i.n_item, codigo_produto_fornecedor: i.codigo, ean: i.ean, descricao: i.descricao, ncm: i.ncm, unidade: i.unidade, cfop_xml: i.cfop, cst_xml: i.cst, qtd_xml: i.qtd, valor_unit: i.valor_unit, qtd_conferida: 0, codigo_interno: dp ? dp.codigo_interno : de ? de.codigo_interno : null, produto_novo: false, vinculo_origem: dp ? 'auto_de_para' : de ? 'auto_ean' : null };
     });
-    s.notas.push({ id, chave_nfe: nf.chave_nfe, numero: nf.numero, serie: nf.serie, cnpj_fornecedor: nf.cnpj_fornecedor, fornecedor: nf.fornecedor, emitida_em: nf.emitida_em, status: 'pendente', criado_em: new Date().toISOString(), itens });
+    s.notas.push({ id, chave_nfe: nf.chave_nfe, numero: nf.numero, serie: nf.serie, cnpj_fornecedor: nf.cnpj_fornecedor, fornecedor: nf.fornecedor, emitida_em: nf.emitida_em, volumes: nf.volumes, status: 'pendente', criado_em: new Date().toISOString(), itens });
     dSave(s); return id;
   },
   async buscar(q) {
