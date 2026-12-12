@@ -1,5 +1,5 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=11';
+import { api, DEMO, statusItem } from './data.js?v=12';
 import { cstEntrada, chaveValida, lerChave, soDigitos, parseNFe } from './nfe.js?v=6';
 import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
@@ -9,6 +9,15 @@ const fq = (n) => Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits
 const fdata = (s) => { if (!s) return ''; const d = new Date(s); return isNaN(d) ? s : d.toLocaleDateString('pt-BR'); };
 
 const S = { tela: 'fila', aba: 'deposito', filtro: 'todos', notas: null, nota: null, sheet: null, leitor: null, leitorModo: 'produto', foraSeguidos: 0 };
+const recentesKey = () => api.usuarioId() ? 'conf-notas-abertas-' + api.usuarioId() : null;
+function lerRecentes() {
+  try { const key = recentesKey(); if (!key) return []; const ids = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(ids) ? ids.slice(0, 20) : []; }
+  catch { return []; }
+}
+function guardarRecente(id) {
+  if (S.escritorio || S.xml || !id || !recentesKey()) return;
+  localStorage.setItem(recentesKey(), JSON.stringify([id, ...lerRecentes().filter((v) => v !== id)].slice(0, 20)));
+}
 const VINC = { vinculado: 'Vinculado', pendente: 'Sem vínculo', novo: 'Produto novo' };
 const qtdTxt = (i) => { const d = Number(i.qtd_conferida) - Number(i.qtd_xml); const st = statusItem(i).qtd; return st === 'ok' ? 'Conferido' : st === 'zero' ? 'Não conferido' : st === 'falta' ? 'Falta ' + fq(-d) : 'Sobra ' + fq(d); };
 
@@ -37,15 +46,16 @@ async function rota() {
     }
   }
   S.escritorio = (await tentar(() => api.ehEscritorio())) === true;
-  if (!S.escritorio) S.aba = 'deposito';
+  S.aba = S.escritorio ? 'escritorio' : 'deposito';
   const m = location.hash.match(/^#nota=(.+)$/);
   if (m) {
     S.tela = 'nota'; S.nota = null; S.foraSeguidos = 0; render();
     S.nota = await tentar(() => api.carregarNota(decodeURIComponent(m[1])));
     if (!S.nota) { location.hash = ''; return; }
+    guardarRecente(S.nota.id);
   } else {
     S.tela = 'fila'; S.nota = null; S.notas = null; render();
-    S.notas = S.escritorio ? (await tentar(() => api.listarNotas())) || [] : []; // depot never gets the list
+    S.notas = (await tentar(() => api.listarNotas())) || [];
   }
   render(); carregarGrupos();
   if (S.tela === 'fila' && S.lerNotaDepois) { S.lerNotaDepois = false; abrirLeitor('nota'); }
@@ -101,12 +111,17 @@ const notaCard = (n) => {
 };
 const GRUPOS_FILA = [['conferindo', 'Em conferência'], ['conferida', 'Conferidas, falta lançar no HighSoft'], ['pendente', 'Aguardando conferência']];
 function htmlFila() {
+  if (!S.escritorio) {
+    const notas = new Map((S.notas || []).map((n) => [n.id, n]));
+    const recentes = lerRecentes().map((id) => notas.get(id)).filter(Boolean);
+    return htmlReceber() + '<h2 class="secao">Notas já abertas neste aparelho</h2>' +
+      (!S.notas ? '<p class="vazio">Carregando…</p>' : recentes.length ? recentes.map(notaCard).join('') : '<p class="vazio">Nenhuma nota aberta ainda.</p>');
+  }
   const colar = `<section class="acoes">
     <button type="button" class="btn grande ${S.escritorio ? 'primario' : ''}" data-act="colar">📋 Colar XML da nota</button>
     <label class="btn grande">📄 Abrir arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
   </section>`;
-  if (!S.escritorio) return htmlReceber() + '<p class="meta escr-dica">Escritório: colar o XML de uma nota nova</p>' + colar;
-  const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar + htmlReceber();
+  const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar;
   if (!S.notas) return topo + '<p class="vazio">Carregando…</p>';
   if (!S.notas.length) return topo + '<p class="vazio">Nenhuma nota pendente. Cole o XML assim que a nota aparecer no HighSoft.</p>';
   return topo + GRUPOS_FILA.map(([st, nome]) => {
@@ -120,13 +135,9 @@ function contagem(itens) {
 }
 function htmlCabecalhoNota() {
   const c = contagem(S.nota.itens);
-  const abas = `<div class="abas" role="tablist">
-    <button type="button" role="tab" class="aba ${S.aba === 'deposito' ? 'on' : ''}" aria-selected="${S.aba === 'deposito'}" data-act="aba" data-aba="deposito">Depósito</button>
-    <button type="button" role="tab" class="aba ${S.aba === 'escritorio' ? 'on' : ''}" aria-selected="${S.aba === 'escritorio'}" data-act="aba" data-aba="escritorio">Escritório</button>
-  </div>`;
   const n = S.nota;
   const feita = n.status === 'conferida' ? `<p class="c-conferida">✔ Conferida${n.conferida_por ? ' por ' + esc(n.conferida_por) : ''}${n.conferida_em ? ' em ' + esc(new Date(n.conferida_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })) : ''}</p>` : '';
-  return (S.escritorio ? abas : '') + feita + `
+  return feita + `
   <div class="placar"><span class="badge ${c.vinc === c.total ? 'b-ok' : 'b-pend'}">${c.vinc}/${c.total} vinculados</span><span class="badge ${c.conf === c.total ? 'b-ok' : 'b-neutro'}">${c.conf}/${c.total} conferidos</span></div>`;
 }
 
@@ -578,10 +589,9 @@ document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, id = b.dataset.id != null ? (DEMO ? Number(b.dataset.id) || b.dataset.id : Number(b.dataset.id)) : null;
   if (a === 'abrir') location.hash = '#nota=' + encodeURIComponent(b.dataset.id);
-  else if (a === 'colar') sheetColar();
-  else if (a === 'salvar-xml') { const x = $('#xml-txt').value; if (!x.trim()) return toast('Cole o XML primeiro.', 'erro'); salvarXml(x); }
+  else if (a === 'colar') { if (S.escritorio || S.xml) sheetColar(); }
+  else if (a === 'salvar-xml') { if (!S.escritorio && !S.xml) return; const x = $('#xml-txt').value; if (!x.trim()) return toast('Cole o XML primeiro.', 'erro'); salvarXml(x); }
   else if (a === 'fechar') fecharSheet();
-  else if (a === 'aba') { S.aba = b.dataset.aba; render(); carregarGrupos(); }
   else if (a === 'filtro') { S.filtro = b.dataset.f; render(); }
   else if (a === 'qtd') mudarQtd(id, Number(b.dataset.d));
   else if (a === 'tudo') { const i = S.nota.itens.find((x) => x.id === id); if (i) mudarQtd(id, Number(i.qtd_xml) - Number(i.qtd_conferida)); }
@@ -598,7 +608,7 @@ document.addEventListener('click', async (ev) => {
     if (!confirm(aviso + 'Terminar a conferência desta nota?')) return;
     if (await tentar(async () => { await api.terminarConferencia(S.nota.id); return true; })) { toast('Conferência terminada. O escritório já pode ver.'); await recarregarNota(); }
   }
-  else if (a === 'lancada') {
+  else if (a === 'lancada' && S.escritorio) {
     const c = contagem(S.nota.itens);
     const aviso = c.vinc < c.total || c.conf < c.total ? `Atenção: ${c.total - c.vinc} item(ns) sem vínculo e ${c.total - c.conf} com quantidade diferente.\n\n` : '';
     if (!confirm(aviso + 'Marcar esta nota como lançada no HighSoft? Ela sai da fila.')) return;
@@ -632,7 +642,7 @@ document.addEventListener('change', async (ev) => {
   }
   if (ev.target.id === 'grupo-sel') return escolherGrupo(Number(ev.target.value || -1));
   if (ev.target.dataset.foto && ev.target.files[0]) return salvarFoto(Number(ev.target.dataset.foto), ev.target.files[0]);
-  if (ev.target.id !== 'arquivo' || !ev.target.files[0]) return;
+  if (ev.target.id !== 'arquivo' || !ev.target.files[0] || (!S.escritorio && !S.xml)) return;
   const f = ev.target.files[0]; ev.target.value = '';
   salvarXml(await f.text());
 });

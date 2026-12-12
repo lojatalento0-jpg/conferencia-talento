@@ -39,6 +39,7 @@ const rpc = (fn, args) => rest('/rest/v1/rpc/' + fn, { method: 'POST', body: JSO
 const FOTOS = 'conferencia-fotos';
 const remote = {
   logado: () => !!sess,
+  usuarioId: () => sess?.user?.id || null,
   entrar: (email, senha) => auth('password', { email, password: senha }),
   sair: () => saveSess(null),
   temAcesso: () => rpc('pode_conferir', {}),
@@ -127,10 +128,11 @@ const delay = (v) => new Promise((ok) => setTimeout(() => ok(v), 60));
 
 const demo = {
   logado: () => true,
+  usuarioId: () => /[?&]deposito=1/.test(location.search) ? 'demo-deposito' : 'demo-escritorio',
   entrar: async () => {},
   sair: () => {},
   temAcesso: async () => true,
-  ehEscritorio: async () => true,
+  ehEscritorio: async () => !/[?&]deposito=1/.test(location.search),
   ehXml: async () => /[?&]xml=1/.test(location.search), // demo: add ?xml=1 to see the send-only screen
   async listarEnviadas() { return dLoad().notas.map((n) => ({ id: n.id, numero: n.numero, fornecedor: n.fornecedor, cnpj_fornecedor: n.cnpj_fornecedor, emitida_em: n.emitida_em, criado_em: n.criado_em })).reverse(); },
   async listarNotas() {
