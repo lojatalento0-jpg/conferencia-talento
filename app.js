@@ -1,5 +1,5 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=12';
+import { api, DEMO, statusItem } from './data.js?v=13';
 import { cstEntrada, chaveValida, lerChave, soDigitos, parseNFe } from './nfe.js?v=6';
 import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
@@ -8,7 +8,7 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (m) => ({ '&':
 const fq = (n) => Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 const fdata = (s) => { if (!s) return ''; const d = new Date(s); return isNaN(d) ? s : d.toLocaleDateString('pt-BR'); };
 
-const S = { tela: 'fila', aba: 'deposito', filtro: 'todos', notas: null, nota: null, sheet: null, leitor: null, leitorModo: 'produto', foraSeguidos: 0 };
+const S = { tela: 'fila', aba: 'deposito', filtro: 'todos', notas: null, nota: null, sheet: null, leitor: null, leitorModo: 'produto', leitorItemId: null, leitorOcupado: false, foraSeguidos: 0 };
 const recentesKey = () => api.usuarioId() ? 'conf-notas-abertas-' + api.usuarioId() : null;
 function lerRecentes() {
   try { const key = recentesKey(); if (!key) return []; const ids = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(ids) ? ids.slice(0, 20) : []; }
@@ -77,11 +77,15 @@ function render() {
   $('#voltar').hidden = S.tela !== 'nota';
   $('#titulo').textContent = S.tela === 'nota' && S.nota ? (S.nota.fornecedor || 'Nota') : 'Conferência de Entrada';
   $('#sub').textContent = S.tela === 'nota' && S.nota ? 'NF ' + S.nota.numero + (S.nota.serie ? ' · série ' + S.nota.serie : '') + ' · ' + fdata(S.nota.emitida_em) : (S.escritorio ? 'Notas a receber' : 'Receber mercadoria');
-  $('#rodape').hidden = !(S.tela === 'nota' && S.nota && S.aba === 'deposito');
+  $('#rodape').hidden = true;
   const main = $('#main');
+  const anchor = S.preserveItemId && document.getElementById('item-' + S.preserveItemId);
+  const oldTop = anchor ? anchor.getBoundingClientRect().top : null;
   if (S.tela === 'fila') main.innerHTML = htmlFila();
   else if (!S.nota) main.innerHTML = '<p class="vazio">Carregando…</p>';
   else main.innerHTML = htmlCabecalhoNota() + (S.aba === 'deposito' ? htmlDeposito() : htmlEscritorio());
+  if (oldTop !== null) { const next = document.getElementById('item-' + S.preserveItemId); if (next) window.scrollBy(0, next.getBoundingClientRect().top - oldTop); }
+  S.preserveItemId = null;
 }
 
 function htmlEnviar() {
@@ -93,6 +97,7 @@ function htmlEnviar() {
   </section><h3>Notas enviadas</h3>${lista ? `<ul class="enviadas">${lista}</ul>` : '<p class="vazio">Nenhuma nota enviada ainda.</p>'}`;
 }
 // Depot opens a note only by its access key (DANFE barcode), never from a list: with 5-6 notes loaded it can't pick the wrong one.
+const BOTAO_RELATO = '<button type="button" class="btn grande" data-act="report-open">Relatar problema ou melhoria</button>';
 function htmlReceber() {
   return `<section class="receber">
     <h2>Chegou mercadoria?</h2>
@@ -114,14 +119,14 @@ function htmlFila() {
   if (!S.escritorio) {
     const notas = new Map((S.notas || []).map((n) => [n.id, n]));
     const recentes = lerRecentes().map((id) => notas.get(id)).filter(Boolean);
-    return htmlReceber() + '<h2 class="secao">Notas já abertas neste aparelho</h2>' +
+    return htmlReceber() + BOTAO_RELATO + '<h2 class="secao">Notas já abertas neste aparelho</h2>' +
       (!S.notas ? '<p class="vazio">Carregando…</p>' : recentes.length ? recentes.map(notaCard).join('') : '<p class="vazio">Nenhuma nota aberta ainda.</p>');
   }
   const colar = `<section class="acoes">
     <button type="button" class="btn grande ${S.escritorio ? 'primario' : ''}" data-act="colar">📋 Colar XML da nota</button>
     <label class="btn grande">📄 Abrir arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
   </section>`;
-  const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar;
+  const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar + BOTAO_RELATO;
   if (!S.notas) return topo + '<p class="vazio">Carregando…</p>';
   if (!S.notas.length) return topo + '<p class="vazio">Nenhuma nota pendente. Cole o XML assim que a nota aparecer no HighSoft.</p>';
   return topo + GRUPOS_FILA.map(([st, nome]) => {
@@ -172,6 +177,7 @@ function htmlItem(i) {
     </div>
     ${i.produto_novo ? `<div class="foto-row">${htmlFoto(i)}<label class="btn">📷 ${i.foto_url ? 'Trocar foto' : 'Tirar foto'}<input type="file" accept="image/*" capture="environment" data-foto="${i.id}" hidden></label></div>` : ''}
     <div class="item-acoes">
+      <button type="button" class="btn" data-act="ler-item" data-id="${i.id}">📷 Ler código deste item</button>
       <button type="button" class="btn" data-act="tudo" data-id="${i.id}">Chegou tudo (${fq(i.qtd_xml)})</button>
       <button type="button" class="btn ${i.codigo_interno ? '' : 'primario'}" data-act="vincular" data-id="${i.id}">${i.codigo_interno ? 'Trocar vínculo' : 'Vincular'}</button>
     </div>
@@ -342,9 +348,10 @@ function sheetVincular(opts) {
       ? `<p class="alerta">Código <b>${esc(opts.ean)}</b> é do produto <b>${esc(opts.produto.codigo_interno)}</b>, mas nenhum item desta nota está ligado a ele. Escolha o item:</p>`
       : `<p class="alerta">Código <b>${esc(opts.ean)}</b> não está no cadastro. Escolha o item da nota e o produto da loja:</p>`;
   }
+  const itemRef = (i) => `<div class="item-ref"><b>Item ${i.n_item}:</b> ${esc(i.descricao)}<br><small>Forn. ${esc(i.codigo_produto_fornecedor)} · EAN ${esc(i.ean || '—')} · ${fq(i.qtd_xml)} ${esc(i.unidade)}</small></div>`;
   let ref = '';
   if (item) {
-    ref = `<div class="item-ref"><b>Item ${item.n_item}:</b> ${esc(item.descricao)}<br><small>Forn. ${esc(item.codigo_produto_fornecedor)} · EAN ${esc(item.ean || '—')} · ${fq(item.qtd_xml)} ${esc(item.unidade)}</small></div>`;
+    ref = itemRef(item);
   } else {
     const ord = S.nota.itens.slice().sort((a, b) => (!!a.codigo_interno - !!b.codigo_interno) || a.n_item - b.n_item);
     topo += '<fieldset class="escolha"><legend>Qual item da nota é este?</legend>' + ord.map((i) => `<label class="opcao"><input type="radio" name="item-esc" value="${i.id}"><span><b>${i.n_item}.</b> ${esc(i.descricao)} ${i.codigo_interno ? `<small>(já ${esc(i.codigo_interno)})</small>` : '<small class="c-sem-txt">sem vínculo</small>'}</span></label>`).join('') + '</fieldset>';
@@ -357,6 +364,13 @@ function sheetVincular(opts) {
     <div class="fixo">${ref}<label class="busca"><span>Buscar produto da loja</span><input type="search" id="busca-q" value="${esc(q)}" placeholder="tubo 50 tigre · código · EAN" autocomplete="off" enterkeyhint="search"></label></div>
     <div id="busca-res" class="resultados" aria-live="polite"></div>
     <div class="sheet-rodape"><button type="button" class="btn" data-act="fechar">Cancelar</button></div>`);
+  // item picked from the list stays pinned at the top next to the search, like when the item is already known
+  $('#sheet-corpo').onchange = item ? null : (ev) => {
+    if (ev.target.name !== 'item-esc') return;
+    const f = $('.fixo'); f.querySelector('.item-ref')?.remove();
+    const i = S.nota.itens.find((x) => String(x.id) === ev.target.value);
+    if (i) f.insertAdjacentHTML('afterbegin', itemRef(i));
+  };
   if (q) buscar(q);
   if (!opts.ean || item) $('#busca-q').focus();
 }
@@ -386,7 +400,7 @@ async function confirmarVinculo(cod) {
   const ok = await tentar(async () => { await api.vincular(id, cod, sh.ean); if (sh.deScan) await api.leitura(id, 1); return true; });
   if (!ok) return;
   S.foraSeguidos = 0; fecharSheet(); toast('Item ligado ao #' + cod + '. Da próxima vez entra sozinho.'); feedback(true);
-  await recarregarNota(); marcarItem(id);
+  S.preserveItemId = id; await recarregarNota(); marcarItem(id);
 }
 async function marcarNovo() {
   const id = itemEscolhido();
@@ -397,6 +411,17 @@ async function marcarNovo() {
 }
 
 /* ---------- sheet plumbing ---------- */
+function openReport() {
+  abrirSheet(`<div class="sheet-cab"><h2>Relatar problema ou melhoria</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
+    <p class="meta">Não informe cliente, número da nota, pedido ou endereço. Seu login e a data serão registrados.</p>
+    <form id="form-report" class="report-form">
+      <label>Tipo<select name="kind" required><option value="">Selecione</option><option value="error">Erro no aplicativo</option><option value="workflow_issue">Problema no processo</option><option value="improvement">Sugestão de melhoria</option></select></label>
+      <label>O que aconteceu ou pode melhorar?<textarea name="description" minlength="10" maxlength="1000" rows="4" required></textarea></label>
+      <label>Impacto<select name="impact" required><option value="">Selecione</option><option value="blocked">Impediu a tarefa</option><option value="delayed">Atrasou a tarefa</option><option value="workaround">Consegui continuar de outro jeito</option><option value="no_impact">Não houve impacto; é uma ideia</option></select></label>
+      <label>O que tentava fazer? (opcional)<input name="attempted" maxlength="300"></label>
+      <label>O que esperava? (opcional)<input name="expected" maxlength="300"></label>
+      <button type="submit" class="btn grande primario">Enviar relato</button></form>`);
+}
 function abrirSheet(html) { const s = $('#sheet'); $('#sheet-corpo').innerHTML = html; s.hidden = false; if (S.leitor) S.leitor.pause(true); }
 function fecharSheet() { const s = $('#sheet'); if (s) { s.hidden = true; $('#sheet-corpo').innerHTML = ''; } S.sheet = null; if (S.leitor) S.leitor.pause(false); }
 
@@ -405,12 +430,12 @@ async function mudarQtd(id, delta) {
   const i = S.nota.itens.find((x) => x.id === id); if (!i || !delta) return;
   const novo = await tentar(() => api.leitura(id, delta));
   if (novo === undefined) return;
-  i.qtd_conferida = Number(novo); if (S.nota.status === 'conferida') S.nota.status = 'conferindo'; render(); marcarItem(id);
+  i.qtd_conferida = Number(novo); if (S.nota.status === 'conferida') S.nota.status = 'conferindo'; S.preserveItemId = id; render(); marcarItem(id);
 }
 function marcarItem(id) {
   const el = document.getElementById('item-' + id); if (!el) return;
   el.classList.remove('pisca'); void el.offsetWidth; el.classList.add('pisca');
-  if (!S.leitor) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
 }
 
 /* ---------- open a note by its access key ---------- */
@@ -485,21 +510,45 @@ function sheetForaDaNota(opts) {
 }
 
 /* ---------- scanner (option A) ---------- */
-async function abrirLeitor(modo = 'produto') {
-  S.leitorModo = modo;
+async function abrirLeitor(modo = 'produto', itemId = null) {
+  S.leitorModo = modo; S.leitorItemId = itemId;
   const ov = $('#leitor'); ov.hidden = false;
-  $('#leitor-msg').textContent = modo === 'nota' ? 'Aponte para o código da nota e encha a largura da tela com ele.' : 'Aponte para o código de barras.'; $('#leitor-msg').className = 'leitor-msg';
-  $('#leitor-titulo').textContent = modo === 'nota' ? 'Ler a nota' : 'Leitor';
+  const itemAlvo = itemId && S.nota?.itens.find((i) => i.id === itemId);
+  $('#leitor-msg').textContent = modo === 'nota' ? 'Aponte para o código da nota e encha a largura da tela com ele.' : itemAlvo ? 'Leia o código do item ' + itemAlvo.n_item + ': ' + itemAlvo.descricao : 'Aponte para o código de barras.'; $('#leitor-msg').className = 'leitor-msg';
+  $('#leitor-titulo').textContent = modo === 'nota' ? 'Ler a nota' : itemAlvo ? 'Conferir item ' + itemAlvo.n_item : 'Leitor';
   $('#leitor-manual').placeholder = modo === 'nota' ? 'Ou digite o número da nota' : 'Ou digite o código';
   const host = $('#leitor-video'); host.innerHTML = '';
   try { S.leitor = await startScanner(host, aoLer, modo === 'nota' ? 2 : 1); }
   catch (e) { $('#leitor-msg').textContent = 'Câmera indisponível' + (e && (e.message || e.name) ? ' (' + (e.message || e.name) + ')' : typeof e === 'string' ? ' (' + e + ')' : '') + '. Libere a câmera ou digite o código abaixo.'; $('#leitor-msg').className = 'leitor-msg erro'; }
 }
-function pararLeitor() { if (S.leitor) { S.leitor.stop(); S.leitor = null; } const ov = $('#leitor'); if (ov) ov.hidden = true; }
+function pararLeitor() { S.leitorItemId = null; if (S.leitor) { S.leitor.stop(); S.leitor = null; } const ov = $('#leitor'); if (ov) ov.hidden = true; }
 function msgLeitor(t, tipo) { const m = $('#leitor-msg'); m.textContent = t; m.className = 'leitor-msg ' + (tipo || ''); }
+
+async function conferirCodigoItem(code, origem) {
+  if (S.leitorOcupado || !S.nota || S.sheet) return;
+  const item = S.nota.itens.find((i) => i.id === S.leitorItemId);
+  if (!item) return;
+  S.leitorOcupado = true;
+  try {
+    const r = await tentar(() => api.buscar(code));
+    if (r === undefined) return;
+    const exact = r.filter((p) => p.via === 'ean' || p.via === 'de_para' || (origem === 'manual' && p.via === 'codigo_interno'));
+    const codes = [...new Set(exact.map((p) => p.codigo_interno))];
+    if (codes.length > 1) { feedback(false); msgLeitor('Código ligado a mais de um produto. Confira manualmente.', 'erro'); return; }
+    if (!codes.length) { feedback(false); msgLeitor('Este produto não consta na loja. Item não contado.', 'erro'); if (!item.codigo_interno) { pararLeitor(); sheetVincular({ itemId: item.id, ean: code }); toast('Este produto não consta na loja. Vincule ou marque como produto novo.', 'erro'); } return; }
+    if (item.codigo_interno && item.codigo_interno !== codes[0]) { feedback(false); msgLeitor('Código pertence a outro produto da loja: ' + codes[0] + '. Item ' + item.n_item + ' não contado.', 'erro'); return; }
+    if (item.ean && item.ean !== code && item.codigo_interno !== codes[0]) { feedback(false); msgLeitor('Código diferente do item da nota. Item não contado.', 'erro'); return; }
+    if (!item.codigo_interno) { feedback(true); msgLeitor('Produto encontrado na loja: ' + codes[0] + '. Vincule ao item ' + item.n_item + '.', 'ok'); pararLeitor(); sheetVincular({ itemId: item.id, ean: code, produto: exact[0] }); toast('Produto encontrado na loja. Confirme o vínculo com este item.'); return; }
+    const before = Number(item.qtd_conferida);
+    await mudarQtd(item.id, 1);
+    if (Number(item.qtd_conferida) === before) return;
+    feedback(true); msgLeitor('Produto exato: ' + codes[0] + '. Item ' + item.n_item + ': ' + fq(item.qtd_conferida) + ' / ' + fq(item.qtd_xml) + '.', 'ok');
+  } finally { S.leitorOcupado = false; }
+}
 
 async function aoLer(code, origem = 'scanner') {
   if (S.leitorModo === 'nota') return abrirPorChave(code);
+  if (S.leitorItemId) return conferirCodigoItem(code, origem);
   if (!S.nota || S.sheet) return;
   const itens = S.nota.itens;
   const porEan = (c) => itens.filter((i) => i.ean === c || (i.produto && i.produto.ean_principal === c));
@@ -589,7 +638,8 @@ async function copiar(txt) {
 document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, id = b.dataset.id != null ? (DEMO ? Number(b.dataset.id) || b.dataset.id : Number(b.dataset.id)) : null;
-  if (a === 'abrir') location.hash = '#nota=' + encodeURIComponent(b.dataset.id);
+  if (a === 'report-open') openReport();
+  else if (a === 'abrir') location.hash = '#nota=' + encodeURIComponent(b.dataset.id);
   else if (a === 'colar') { if (S.escritorio || S.xml) sheetColar(); }
   else if (a === 'salvar-xml') { if (!S.escritorio && !S.xml) return; const x = $('#xml-txt').value; if (!x.trim()) return toast('Cole o XML primeiro.', 'erro'); salvarXml(x); }
   else if (a === 'fechar') fecharSheet();
@@ -615,7 +665,7 @@ document.addEventListener('click', async (ev) => {
     if (!confirm(aviso + 'Marcar esta nota como lançada no HighSoft? Ela sai da fila.')) return;
     if (await tentar(async () => { await api.marcarLancada(S.nota.id); return true; })) { toast('Nota marcada como lançada.'); location.hash = ''; }
   }
-  else if (a === 'escanear') abrirLeitor('produto');
+  else if (a === 'ler-item') abrirLeitor('produto', id);
   else if (a === 'ler-nota') abrirLeitor('nota');
   else if (a === 'digitar-nota') sheetDigitarNota();
   else if (a === 'abrir-digitada') abrirDigitada();
@@ -638,7 +688,7 @@ document.addEventListener('change', async (ev) => {
     msgLeitor('Lendo a foto…');
     const code = await tentar(() => lerFoto(f));
     if (code) return aoLer(code);
-    pararLeitor(); await abrirLeitor(S.leitorModo); // the camera app may have frozen the live video
+    pararLeitor(); await abrirLeitor(S.leitorModo, S.leitorItemId); // the camera app may have frozen the live video
     return msgLeitor('A foto não deu leitura. Tire outra, com o código inteiro e nítido.', 'erro');
   }
   if (ev.target.id === 'grupo-sel') return escolherGrupo(Number(ev.target.value || -1));
@@ -648,6 +698,14 @@ document.addEventListener('change', async (ev) => {
   salvarXml(await f.text());
 });
 document.addEventListener('submit', async (ev) => {
+  if (ev.target.id === 'form-report') {
+    ev.preventDefault();
+    const f = new FormData(ev.target), button = ev.target.querySelector('[type="submit"]'); button.disabled = true;
+    const result = await tentar(() => api.sendReport(f.get('kind'), String(f.get('description')).trim(), f.get('impact'), String(f.get('attempted')).trim(), String(f.get('expected')).trim()));
+    button.disabled = false;
+    if (result !== undefined) { fecharSheet(); toast(DEMO ? 'Relato de demonstração. Nada foi enviado.' : 'Relato enviado ao Painel Talento.'); }
+    return;
+  }
   if (ev.target.id === 'form-pin') { ev.preventDefault(); return enviarPin(ev.target); }
   if (ev.target.id !== 'form-login') return;
   ev.preventDefault(); const fd = new FormData(ev.target);
