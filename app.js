@@ -342,8 +342,9 @@ function sheetVincular(opts) {
       ? `<p class="alerta">Código <b>${esc(opts.ean)}</b> é do produto <b>${esc(opts.produto.codigo_interno)}</b>, mas nenhum item desta nota está ligado a ele. Escolha o item:</p>`
       : `<p class="alerta">Código <b>${esc(opts.ean)}</b> não está no cadastro. Escolha o item da nota e o produto da loja:</p>`;
   }
+  let ref = '';
   if (item) {
-    topo += `<div class="item-ref"><b>Item ${item.n_item}:</b> ${esc(item.descricao)}<br><small>Forn. ${esc(item.codigo_produto_fornecedor)} · EAN ${esc(item.ean || '—')} · ${fq(item.qtd_xml)} ${esc(item.unidade)}</small></div>`;
+    ref = `<div class="item-ref"><b>Item ${item.n_item}:</b> ${esc(item.descricao)}<br><small>Forn. ${esc(item.codigo_produto_fornecedor)} · EAN ${esc(item.ean || '—')} · ${fq(item.qtd_xml)} ${esc(item.unidade)}</small></div>`;
   } else {
     const ord = S.nota.itens.slice().sort((a, b) => (!!a.codigo_interno - !!b.codigo_interno) || a.n_item - b.n_item);
     topo += '<fieldset class="escolha"><legend>Qual item da nota é este?</legend>' + ord.map((i) => `<label class="opcao"><input type="radio" name="item-esc" value="${i.id}"><span><b>${i.n_item}.</b> ${esc(i.descricao)} ${i.codigo_interno ? `<small>(já ${esc(i.codigo_interno)})</small>` : '<small class="c-sem-txt">sem vínculo</small>'}</span></label>`).join('') + '</fieldset>';
@@ -353,7 +354,7 @@ function sheetVincular(opts) {
     ${topo}
     ${opts.deScan && !item ? `<button type="button" class="btn grande" data-act="ler-nota-certa">Não é desta nota (NF ${esc(S.nota.numero)}): ler a nota certa</button>` : ''}
     <button type="button" class="btn grande aviso" data-act="novo">Não tem na loja: escritório cadastrar</button>
-    <label class="busca"><span>Buscar produto da loja</span><input type="search" id="busca-q" value="${esc(q)}" placeholder="tubo 50 tigre · código · EAN" autocomplete="off" enterkeyhint="search"></label>
+    <div class="fixo">${ref}<label class="busca"><span>Buscar produto da loja</span><input type="search" id="busca-q" value="${esc(q)}" placeholder="tubo 50 tigre · código · EAN" autocomplete="off" enterkeyhint="search"></label></div>
     <div id="busca-res" class="resultados" aria-live="polite"></div>
     <div class="sheet-rodape"><button type="button" class="btn" data-act="fechar">Cancelar</button></div>`);
   if (q) buscar(q);
