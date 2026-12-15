@@ -8,7 +8,7 @@
 <link rel="manifest" href="manifest.json?v=1">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=17">
+<link rel="stylesheet" href="styles.css?v=20">
 </head>
 <body>
 <header class="top">
@@ -18,9 +18,7 @@
 <div id="demo" class="demo" hidden>Modo demonstração: dados de exemplo, nada vai para a loja. <button type="button" class="link" data-act="reset-demo">Recomeçar</button></div>
 <main id="main" aria-live="polite"><p class="vazio">Carregando…</p></main>
 
-<footer id="rodape" class="rodape" hidden>
-  <button type="button" class="btn grande scan" data-act="escanear">📷 Escanear código</button>
-</footer>
+<footer id="rodape" class="rodape" hidden></footer>
 
 <div id="leitor" class="leitor" hidden role="dialog" aria-label="Leitor de código de barras">
   <div class="leitor-top"><span id="leitor-titulo">Leitor</span><button type="button" class="btn" data-act="fechar-leitor">Fechar</button></div>
@@ -38,6 +36,6 @@
 window.addEventListener('error',function(e){var m=document.getElementById('main');if(m)m.insertAdjacentHTML('afterbegin','<p class="erro-app">Erro no app: '+String(e.message||e).replace(/</g,'&lt;')+' (linha '+(e.lineno||'?')+'). Mande um print disso ao Joabe.</p>');});
 </script>
 <script src="config.js?v=1"></script>
-<script type="module" src="app.js?v=25"></script>
+<script type="module" src="app.js?v=28"></script>
 </body>
 </html>
