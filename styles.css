@@ -202,3 +202,25 @@ main { padding: 12px; max-width: 1100px; margin: 0 auto; }
   .qtd span { font-size: 16px; }
   .leitor-msg { font-size: 19px; }
 }
+/* Mobile typography and compact keyboard layout. */
+@media (max-width: 600px) {
+  body { font-size: 15px; }
+  h2 { font-size: 18px; }
+  .top h1 { font-size: 17px; }
+  .nc-forn { font-size: 16px; }
+  .btn.grande { font-size: 16px; }
+  .btn.scan { font-size: 18px; }
+  .sheet-corpo { font-size: 15px; }
+  .prod .codigo { font-size: 17px; }
+  .busca input { font-size: 16px; }
+}
+@media (max-width: 600px) and (max-height: 560px) {
+  .fixo .item-ref {
+    display: block;
+    max-height: 72px;
+    overflow-y: auto;
+    font-size: 13px;
+  }
+  .fixo .busca input { font-size: 16px; }
+}
+
