@@ -1,5 +1,5 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=14';
+import { api, DEMO, statusItem } from './data.js?v=15';
 import { cstEntrada, chaveValida, lerChave, soDigitos, parseNFe } from './nfe.js?v=6';
 import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
@@ -125,7 +125,7 @@ function htmlFila() {
   const colar = `<section class="acoes">
     <button type="button" class="btn grande ${S.escritorio ? 'primario' : ''}" data-act="colar">📋 Colar XML da nota</button>
     <label class="btn grande">📄 Abrir arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
-    ${DEMO ? '' : '<label class="btn grande">📷 Notinha sem XML<input type="file" id="notinha" accept="image/*" capture="environment" hidden></label>'}
+    <label class="btn grande">📷 Notinha sem XML<input type="file" id="notinha" accept="image/*" capture="environment" hidden></label>
   </section>`;
   const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar + BOTAO_RELATO;
   if (!S.notas) return topo + '<p class="vazio">Carregando…</p>';
@@ -350,7 +350,7 @@ async function fotoParaBase64(file) { // phone photos are 4-12 MB: shrink before
 const termoNotinha = (d) => String(d || '').split(/\s+/).filter((w) => w.length > 3).slice(0, 3).join(' '); // short words (PARA, P/) only add noise
 async function lerNotinha(file) {
   abrirSheet('<div class="sheet-cab"><h2>Notinha sem XML</h2></div><p class="meta">Lendo a notinha… leva alguns segundos.</p>');
-  const r = await tentar(async () => api.lerNotinha(await fotoParaBase64(file)));
+  const r = await tentar(async () => api.lerNotinha(DEMO ? null : await fotoParaBase64(file)));
   if (!r) return fecharSheet();
   const sug = await Promise.all(r.itens.map((i) => api.buscar(termoNotinha(i.descricao)).then((x) => x.slice(0, 4)).catch(() => [])));
   S.notinha = r;
@@ -371,7 +371,7 @@ async function lerNotinha(file) {
 async function salvarNotinha(form) {
   const f = new FormData(form), r = S.notinha, btn = form.querySelector('button[type=submit]');
   btn.disabled = true; btn.textContent = 'Salvando…';
-  const nota = { fornecedor: f.get('fornecedor'), cnpj_fornecedor: f.get('cnpj'), numero: f.get('numero'), emitida_em: f.get('data'),
+  const nota = { fornecedor: f.get('fornecedor'), cnpj_fornecedor: f.get('cnpj'), numero: f.get('numero'), emitida_em: f.get('data') ? f.get('data') + 'T12:00:00-03:00' : '', // noon in Brazil: a bare date would show as the day before
     itens: r.itens.map((i, k) => ({ codigo: i.codigo_fornecedor, descricao: i.descricao, unidade: i.unidade, qtd: i.qtd, valor_unit: i.preco_unit, codigo_interno: f.get('nt-' + k) })) };
   const id = await tentar(() => api.salvarNotinha(nota));
   if (!id) { btn.disabled = false; btn.textContent = 'Salvar notinha'; return; }

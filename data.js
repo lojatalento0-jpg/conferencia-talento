@@ -169,8 +169,21 @@ const demo = {
     s.notas.push({ id, chave_nfe: nf.chave_nfe, numero: nf.numero, serie: nf.serie, cnpj_fornecedor: nf.cnpj_fornecedor, fornecedor: nf.fornecedor, emitida_em: nf.emitida_em, volumes: nf.volumes, status: 'pendente', criado_em: new Date().toISOString(), itens });
     dSave(s); return id;
   },
-  async lerNotinha() { throw new Error('A leitura de notinha não existe no modo demonstração.'); },
-  async salvarNotinha() { throw new Error('Não existe no modo demonstração.'); },
+  async lerNotinha() { // demo: fixed example reading; the paper total is 5.00 above the item sum so the warning shows
+    const it = (qtd, codigo, descricao, preco) => ({ qtd, codigo_fornecedor: codigo, descricao, unidade: 'UN', preco_unit: preco, total: qtd * preco });
+    return delay({ fornecedor: 'FORNECEDOR EXEMPLO LTDA', cnpj_fornecedor: '00000000000100', numero: '1001', data: '2026-12-10', total: 205.3, soma_conferida: false,
+      itens: [it(10, 'EX-01', 'JOELHO 90 SOLDAVEL 50MM', 3.1), it(10, 'EX-02', 'JOELHO 90 SOLDAVEL 25MM', 1.8), it(6, 'EX-03', 'COLA PVC 175G', 9.8), it(2, 'EX-04', 'TORNEIRA JARDIM 1/2 METAL', 32), it(1, 'EX-05', 'REGISTRO GAVETA 3/4', 28.5)] });
+  },
+  async salvarNotinha(nota) { // demo: saved as already counted, so the scene ends in "conferidas, falta lançar"
+    const s = dLoad(), id = 'demo-nt-' + Date.now().toString(36), cnpj = nota.cnpj_fornecedor || 'NOME:' + String(nota.fornecedor).toUpperCase();
+    const itens = nota.itens.map((i, k) => {
+      const cod = i.codigo_interno || null;
+      if (cod) { const d = s.dePara.find((x) => x.cnpj_fornecedor === cnpj && x.codigo_produto_fornecedor === i.codigo); if (d) d.codigo_interno = cod; else s.dePara.push({ cnpj_fornecedor: cnpj, codigo_produto_fornecedor: i.codigo, ean: null, codigo_interno: cod }); }
+      return { id: s.seq++, nota_id: id, n_item: k + 1, codigo_produto_fornecedor: i.codigo, ean: null, descricao: i.descricao, ncm: null, unidade: i.unidade, cfop_xml: null, cst_xml: null, qtd_xml: i.qtd, valor_unit: i.valor_unit, qtd_conferida: i.qtd, codigo_interno: cod, produto_novo: false, vinculo_origem: cod ? 'manual' : null };
+    });
+    s.notas.push({ id, chave_nfe: null, numero: nota.numero, serie: null, cnpj_fornecedor: cnpj, fornecedor: nota.fornecedor, emitida_em: nota.emitida_em || null, volumes: null, status: 'conferida', criado_em: new Date().toISOString(), itens });
+    dSave(s); return delay(id);
+  },
   async buscar(q) {
     const s = dLoad(); const t = String(q || '').trim();
     if (!t) return delay([]);
