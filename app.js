@@ -184,7 +184,7 @@ function htmlItem(i) {
   </article>`;
 }
 
-const ORIGEM = { cadastro: 'do cadastro', escolhido: 'escolhido', sugerido: 'sugestão, confira', palpite: 'palpite, confira bem', criar: 'não existe ainda: criar no HighSoft' };
+const ORIGEM = { cadastro: 'do cadastro', escolhido: 'escolhido', aprendido: 'aprendido, confira', sugerido: 'sugestão, confira', palpite: 'palpite, confira bem', criar: 'não existe ainda: criar no HighSoft' };
 function htmlGrupo(i) {
   const g = S.nota.grupos && S.nota.grupos.get(i.id);
   const linha = (cod, nome) => !cod ? `<b>CRIAR:</b> ${esc(nome)}` : `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(cod)}" title="Copiar código">${esc(cod)} <span aria-hidden="true">⧉</span></button> ${esc(nome)}`;
@@ -209,9 +209,24 @@ async function sheetGrupo(itemId) {
     <div class="sheet-rodape"><button type="button" class="btn" data-act="fechar">Cancelar</button></div>`);
 }
 async function escolherGrupo(n) {
-  const { itemId, lista } = S.sheet, g = lista[n];
+  const sheet = S.sheet;
+  if (!sheet || sheet.modo !== 'grupo' || sheet.salvando) return;
+  const { itemId, lista } = sheet, g = lista[n];
   if (!g) return;
-  if (await tentar(async () => { await api.escolherGrupo(itemId, g.cod_grupo, g.cod_subgrupo); return true; })) { fecharSheet(); await recarregarNota(); }
+  const input = $('#grupo-sel');
+  sheet.salvando = true;
+  input.disabled = true;
+  let status = sheet.status;
+  if (!status) {
+    status = document.createElement('p');
+    status.className = 'meta'; status.setAttribute('role', 'status');
+    input.after(status); sheet.status = status;
+  }
+  status.textContent = 'Salvando grupo…';
+  const ok = await tentar(async () => { await api.escolherGrupo(itemId, g.cod_grupo, g.cod_subgrupo); return true; });
+  if (S.sheet !== sheet) return;
+  if (!ok) { sheet.salvando = false; input.disabled = false; input.value = ''; status.textContent = 'Não foi possível salvar. Escolha novamente para tentar.'; return; }
+  fecharSheet(); S.preserveItemId = itemId; await recarregarNota();
 }
 
 // sale CST for registering a new product, from the accountant's NCM rule (only for imported goods bought in Brazil)
