@@ -246,7 +246,7 @@ const btCopiar = (v, nome) => `<button type="button" class="copiar" data-act="co
 function htmlEscritorio() {
   const linhas = S.nota.itens.map((i) => {
     const st = statusItem(i);
-    const cod = i.codigo_interno ? `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(i.codigo_interno)}" title="Copiar código">${esc(i.codigo_interno)} <span aria-hidden="true">⧉</span></button>` : `<span class="c-${st.vinc === 'novo' ? 'novo' : 'sem'} tag">${VINC[st.vinc]}</span>`;
+    const cod = i.codigo_interno ? `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(i.codigo_interno)}" title="Copiar código">${esc(i.codigo_interno)} <span aria-hidden="true">⧉</span></button>` : `<span class="c-${st.vinc === 'novo' ? 'novo' : 'sem'} tag">${VINC[st.vinc]}</span><br><button type="button" class="btn ja-existe" data-act="vincular" data-id="${i.id}">Já existe</button>`;
     return `<tr class="q-${st.qtd}">
       <td><b>${i.n_item}.</b> ${esc(i.descricao)}<span class="refs"><span>Forn. ${esc(i.codigo_produto_fornecedor)} ${btCopiar(i.codigo_produto_fornecedor, 'código do fornecedor')}</span><br><span>EAN ${esc(i.ean || '—')} ${i.ean ? btCopiar(i.ean, 'código de barras') : ''}</span></span>${htmlRegra(i)}${i.foto_url ? '<br>' + htmlFoto(i) : ''}</td>
       <td>${cod}</td>
