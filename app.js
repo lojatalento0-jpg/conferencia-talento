@@ -393,13 +393,15 @@ function itemEscolhido() {
   if (S.sheet.itemId) return S.sheet.itemId;
   const r = $('input[name="item-esc"]:checked'); return r ? Number(r.value) || r.value : null;
 }
-async function confirmarVinculo(cod) {
+async function confirmarVinculo(cod, btn) {
   const id = itemEscolhido();
   if (!id) { toast('Escolha primeiro qual item da nota é este.', 'erro'); feedback(false); return; }
   const sh = S.sheet;
+  if (btn) { btn.disabled = true; btn.textContent = 'Vinculando…'; } // answer the tap at once, the save can take > 400 ms
   const ok = await tentar(async () => { await api.vincular(id, cod, sh.ean); if (sh.deScan) await api.leitura(id, 1); return true; });
-  if (!ok) return;
-  S.foraSeguidos = 0; fecharSheet(); toast('Item ligado ao #' + cod + '. Da próxima vez entra sozinho.'); feedback(true);
+  if (!ok) { if (btn) { btn.disabled = false; btn.textContent = 'Vincular'; } return; }
+  if (btn) { btn.textContent = '✔ Vinculado'; btn.classList.add('pulso'); await new Promise((r) => setTimeout(r, 230)); }
+  S.foraSeguidos = 0; fecharSheet(); toast('Item ligado ao ' + cod + '. Da próxima vez entra sozinho.'); feedback(true);
   S.preserveItemId = id; await recarregarNota(); marcarItem(id);
 }
 async function marcarNovo() {
@@ -647,7 +649,7 @@ document.addEventListener('click', async (ev) => {
   else if (a === 'qtd') mudarQtd(id, Number(b.dataset.d));
   else if (a === 'tudo') { const i = S.nota.itens.find((x) => x.id === id); if (i) mudarQtd(id, Number(i.qtd_xml) - Number(i.qtd_conferida)); }
   else if (a === 'vincular') sheetVincular({ itemId: id });
-  else if (a === 'vinc-prod') confirmarVinculo(b.dataset.cod);
+  else if (a === 'vinc-prod') confirmarVinculo(b.dataset.cod, b);
   else if (a === 'novo') marcarNovo();
   else if (a === 'copiar') copiar(b.dataset.cod);
   else if (a === 'grupo') sheetGrupo(id);
