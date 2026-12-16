@@ -246,3 +246,15 @@ body { padding-bottom: 16px; }
 @keyframes pulso { 0% { transform: scale(.96); } 60% { transform: scale(1.03); } 100% { transform: scale(1); } }
 .pulso { animation: pulso 220ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .pulso { animation: none; } }
+
+/* tela de entrada: arte em cima, botões na metade de baixo (polegar) */
+.entrada { min-height: calc(100dvh - 190px); display: flex; flex-direction: column; justify-content: space-between; gap: 16px; max-width: 420px; margin: 0 auto; }
+.entrada-arte { width: 70%; max-width: 260px; margin: 12px auto 0; }
+.entrada-baixo { display: grid; gap: 12px; }
+.entrada-opcoes { display: grid; gap: 12px; }
+.entrada-btn { position: relative; display: flex; align-items: center; justify-content: center; gap: 10px; }
+.entrada-btn .ic { font-weight: 800; }
+.ultimo { position: absolute; top: -9px; right: 10px; padding: 2px 8px; border-radius: 999px; background: var(--amarelo); color: #111; border: 2px solid #111; font-size: 12px; font-weight: 800; }
+.entrada-legal { margin: 4px 0 0; text-align: center; font-size: 14px; color: var(--mut); }
+.entrada-legal a { color: var(--azul); display: inline-block; padding: 12px 4px; }
+.btn[data-act="report-open"] { background: var(--amarelo); }
