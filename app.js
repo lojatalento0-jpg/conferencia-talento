@@ -1,5 +1,5 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=13';
+import { api, DEMO, statusItem } from './data.js?v=14';
 import { cstEntrada, chaveValida, lerChave, soDigitos, parseNFe } from './nfe.js?v=6';
 import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
@@ -125,6 +125,7 @@ function htmlFila() {
   const colar = `<section class="acoes">
     <button type="button" class="btn grande ${S.escritorio ? 'primario' : ''}" data-act="colar">📋 Colar XML da nota</button>
     <label class="btn grande">📄 Abrir arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
+    ${DEMO ? '' : '<label class="btn grande">📷 Notinha sem XML<input type="file" id="notinha" accept="image/*" capture="environment" hidden></label>'}
   </section>`;
   const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar + BOTAO_RELATO;
   if (!S.notas) return topo + '<p class="vazio">Carregando…</p>';
@@ -236,7 +237,7 @@ function htmlRegra(i) {
 }
 
 function htmlEntrada(i) {
-  if (!i.cst_xml) return '<small>envie o XML de novo</small>';
+  if (!i.cst_xml) return S.nota.chave_nfe ? '<small>envie o XML de novo</small>' : '<span class="c-sem">perguntar ao contador</span>'; // paper note: no XML, so no CST to read
   const c = cstEntrada(i.cst_xml);
   return c ? `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(c)}" title="Copiar código">${esc(c)} <span aria-hidden="true">⧉</span></button>` : '<span class="c-sem">perguntar</span>';
 }
@@ -339,6 +340,44 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(conferirTrava, 30000);
 
 /* ---------- XML intake ---------- */
+/* ---------- paper note (no XML): photo -> reader -> person confirms each product -> saved like any note ---------- */
+async function fotoParaBase64(file) { // phone photos are 4-12 MB: shrink before upload
+  const bmp = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
+const termoNotinha = (d) => String(d || '').split(/\s+/).filter((w) => w.length > 3).slice(0, 3).join(' '); // short words (PARA, P/) only add noise
+async function lerNotinha(file) {
+  abrirSheet('<div class="sheet-cab"><h2>Notinha sem XML</h2></div><p class="meta">Lendo a notinha… leva alguns segundos.</p>');
+  const r = await tentar(async () => api.lerNotinha(await fotoParaBase64(file)));
+  if (!r) return fecharSheet();
+  const sug = await Promise.all(r.itens.map((i) => api.buscar(termoNotinha(i.descricao)).then((x) => x.slice(0, 4)).catch(() => [])));
+  S.notinha = r;
+  const itens = r.itens.map((i, k) => `<fieldset class="nt-item"><legend><b>${k + 1}.</b> ${esc(i.descricao)}</legend>
+      <small>${fq(i.qtd)} ${esc(i.unidade || '')} × R$ ${esc(i.preco_unit)}${i.codigo_fornecedor ? ' · cód. do fornecedor ' + esc(i.codigo_fornecedor) : ''}</small>
+      ${sug[k].map((p) => `<label class="opcao"><input type="radio" name="nt-${k}" value="${esc(p.codigo_interno)}"><span><b>${esc(p.codigo_interno)}</b> ${esc(p.descricao)}</span></label>`).join('')}
+      <label class="opcao"><input type="radio" name="nt-${k}" value="" checked><span>Nenhum destes: deixar sem vínculo</span></label></fieldset>`).join('');
+  abrirSheet(`<div class="sheet-cab"><h2>Conferir a notinha</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
+    ${r.soma_conferida === false ? '<p class="alerta">A soma dos itens não bate com o total da notinha. Confira os valores com a foto.</p>' : ''}
+    <form id="form-notinha"><label>Fornecedor<input name="fornecedor" value="${esc(r.fornecedor)}" required></label>
+      <label>CNPJ (se tiver)<input name="cnpj" inputmode="numeric" value="${esc(r.cnpj_fornecedor || '')}"></label>
+      <label>Número<input name="numero" value="${esc(r.numero || '')}"></label>
+      <label>Data<input type="date" name="data" value="${esc(r.data || '')}"></label>
+      ${itens}
+      <p class="meta">Escolha o produto da loja de cada item. Da próxima vez o sistema já liga sozinho.</p>
+      <button class="btn grande primario" type="submit">Salvar notinha</button></form>`);
+}
+async function salvarNotinha(form) {
+  const f = new FormData(form), r = S.notinha, btn = form.querySelector('button[type=submit]');
+  btn.disabled = true; btn.textContent = 'Salvando…';
+  const nota = { fornecedor: f.get('fornecedor'), cnpj_fornecedor: f.get('cnpj'), numero: f.get('numero'), emitida_em: f.get('data'),
+    itens: r.itens.map((i, k) => ({ codigo: i.codigo_fornecedor, descricao: i.descricao, unidade: i.unidade, qtd: i.qtd, valor_unit: i.preco_unit, codigo_interno: f.get('nt-' + k) })) };
+  const id = await tentar(() => api.salvarNotinha(nota));
+  if (!id) { btn.disabled = false; btn.textContent = 'Salvar notinha'; return; }
+  fecharSheet(); S.importada = { numero: nota.numero || '?', fornecedor: nota.fornecedor };
+  await rota();
+}
 async function salvarXml(xml) {
   xml = xml.slice(Math.max(0, xml.indexOf('<')), xml.lastIndexOf('>') + 1); // pasted text often carries a BOM, spaces or a stray line around the XML
   const id = await tentar(() => api.salvarXml(xml));
@@ -723,6 +762,7 @@ document.addEventListener('change', async (ev) => {
   }
   if (ev.target.id === 'grupo-sel') return escolherGrupo(Number(ev.target.value || -1));
   if (ev.target.dataset.foto && ev.target.files[0]) return salvarFoto(Number(ev.target.dataset.foto), ev.target.files[0]);
+  if (ev.target.id === 'notinha') { const f = ev.target.files[0]; ev.target.value = ''; return f && S.escritorio ? lerNotinha(f) : undefined; }
   if (ev.target.id !== 'arquivo' || !ev.target.files[0] || (!S.escritorio && !S.xml)) return;
   const f = ev.target.files[0]; ev.target.value = '';
   salvarXml(await f.text());
@@ -737,6 +777,7 @@ document.addEventListener('submit', async (ev) => {
     return;
   }
   if (ev.target.id === 'form-pin') { ev.preventDefault(); return enviarPin(ev.target); }
+  if (ev.target.id === 'form-notinha') { ev.preventDefault(); return salvarNotinha(ev.target); }
   if (ev.target.id !== 'form-login') return;
   ev.preventDefault(); const fd = new FormData(ev.target);
   if (await tentar(async () => { await api.entrar(fd.get('email'), fd.get('senha')); localStorage.removeItem(PK); localStorage.setItem(MK, 'email'); return true; })) rota();
