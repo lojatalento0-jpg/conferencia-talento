@@ -252,13 +252,23 @@ function htmlEscritorio() {
 }
 
 /* ---------- login ---------- */
-function telaLogin() {
+const MK = 'conf-ultimo-metodo'; // 'apple' | 'google' | 'email'
+const ARTE_LOGIN = `<svg viewBox="0 0 240 150" aria-hidden="true" class="entrada-arte"><rect x="20" y="64" width="120" height="70" rx="6" fill="#ffd400" stroke="#111" stroke-width="4"/><path d="M20 64l60-34 60 34" fill="none" stroke="#111" stroke-width="4" stroke-linejoin="round"/><rect x="62" y="96" width="36" height="38" fill="#fff" stroke="#111" stroke-width="4"/><rect x="150" y="88" width="64" height="46" rx="4" fill="#fff" stroke="#111" stroke-width="4"/><path d="M162 112l10 10 22-22" fill="none" stroke="#0a7d2c" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 134h220" stroke="#111" stroke-width="4" stroke-linecap="round"/></svg>`;
+const ICONE_LOGIN = { apple: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>', google: 'G', email: '✉' };
+function telaLogin(modo) {
   $('#voltar').hidden = true; $('#rodape').hidden = true;
-  $('#main').innerHTML = `<form class="login" id="form-login">
-    <h2>Entrar</h2><p class="meta">Use o mesmo login do app da loja.</p>
-    <label>E-mail<input type="email" name="email" autocomplete="username" required></label>
-    <label>Senha<input type="password" name="senha" autocomplete="current-password" required></label>
-    <button class="btn grande primario" type="submit">Entrar</button></form>`;
+  const ult = localStorage.getItem(MK);
+  const botao = (m, txt) => `<button type="button" class="btn grande entrada-btn ${m === 'email' ? '' : 'primario'}" data-act="login-${m}"><span class="ic" aria-hidden="true">${ICONE_LOGIN[m]}</span>${txt}${ult === m ? '<span class="ultimo">Último usado</span>' : ''}</button>`;
+  const corpo = modo === 'email'
+    ? `<form class="login" id="form-login">
+        <label>E-mail<input type="email" name="email" autocomplete="username" required></label>
+        <label>Senha<input type="password" name="senha" autocomplete="current-password" required></label>
+        <button class="btn grande primario" type="submit">Entrar</button>
+        <button type="button" class="btn grande" data-act="login-voltar">Voltar</button></form>`
+    : `<div class="entrada-opcoes">${botao('apple', 'Continuar com a Apple')}${botao('google', 'Continuar com o Google')}${botao('email', 'Continuar com e-mail')}</div>`;
+  const L = (window.TALENTO_CFG || {});
+  $('#main').innerHTML = `<div class="entrada">${ARTE_LOGIN}<div class="entrada-baixo">${corpo}
+    <p class="entrada-legal"><a href="${esc(L.privacidadeUrl || '#')}">Política de privacidade</a> · <a href="${esc(L.termosUrl || '#')}">Termos de uso</a></p></div></div>`;
 }
 
 /* ---------- PIN lock: same rules as the Entregas app, every 30 min. Screen lock only, the session stays stored. ---------- */
@@ -640,7 +650,10 @@ async function copiar(txt) {
 document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, id = b.dataset.id != null ? (DEMO ? Number(b.dataset.id) || b.dataset.id : Number(b.dataset.id)) : null;
-  if (a === 'report-open') openReport();
+  if (a === 'login-email') telaLogin('email');
+  else if (a === 'login-voltar') telaLogin();
+  else if (a === 'login-apple' || a === 'login-google') toast('Este login chega em breve. Use "Continuar com e-mail".');
+  else if (a === 'report-open') openReport();
   else if (a === 'abrir') location.hash = '#nota=' + encodeURIComponent(b.dataset.id);
   else if (a === 'colar') { if (S.escritorio || S.xml) sheetColar(); }
   else if (a === 'salvar-xml') { if (!S.escritorio && !S.xml) return; const x = $('#xml-txt').value; if (!x.trim()) return toast('Cole o XML primeiro.', 'erro'); salvarXml(x); }
@@ -702,16 +715,16 @@ document.addEventListener('change', async (ev) => {
 document.addEventListener('submit', async (ev) => {
   if (ev.target.id === 'form-report') {
     ev.preventDefault();
-    const f = new FormData(ev.target), button = ev.target.querySelector('[type="submit"]'); button.disabled = true;
+    const f = new FormData(ev.target), button = ev.target.querySelector('[type="submit"]'); button.disabled = true; button.textContent = 'Enviando…';
     const result = await tentar(() => api.sendReport(f.get('kind'), String(f.get('description')).trim(), f.get('impact'), String(f.get('attempted')).trim(), String(f.get('expected')).trim()));
-    button.disabled = false;
-    if (result !== undefined) { fecharSheet(); toast(DEMO ? 'Relato de demonstração. Nada foi enviado.' : 'Relato enviado ao Painel Talento.'); }
+    button.disabled = false; button.textContent = 'Enviar relato';
+    if (result !== undefined) { button.textContent = '✔ Enviado'; button.classList.add('pulso'); await new Promise((r) => setTimeout(r, 230)); fecharSheet(); toast(DEMO ? 'Relato de demonstração. Nada foi enviado.' : 'Relato enviado ao Painel Talento.'); }
     return;
   }
   if (ev.target.id === 'form-pin') { ev.preventDefault(); return enviarPin(ev.target); }
   if (ev.target.id !== 'form-login') return;
   ev.preventDefault(); const fd = new FormData(ev.target);
-  if (await tentar(async () => { await api.entrar(fd.get('email'), fd.get('senha')); localStorage.removeItem(PK); return true; })) rota();
+  if (await tentar(async () => { await api.entrar(fd.get('email'), fd.get('senha')); localStorage.removeItem(PK); localStorage.setItem(MK, 'email'); return true; })) rota();
 });
 $('#voltar').addEventListener('click', () => { location.hash = ''; });
 window.addEventListener('hashchange', rota);
