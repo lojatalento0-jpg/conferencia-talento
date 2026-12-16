@@ -260,3 +260,6 @@ body { padding-bottom: 16px; }
 .btn[data-act="report-open"] { background: var(--amarelo); }
 
 .tabela .ja-existe { min-height: 32px; padding: 0 10px; font-size: 13px; margin-top: 4px; }
+
+.nt-item { border: 2px solid #111; border-radius: 12px; margin: 0 0 10px; padding: 8px 10px; }
+.nt-item legend { font-weight: 700; padding: 0 4px; }
