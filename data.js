@@ -73,6 +73,8 @@ const remote = {
   },
   salvarXml: (xml) => rpc('salvar_nota_xml', { nota: parseNFe(xml) }),
   buscar: (q) => rpc('buscar_produto_rapido', { q, limite: 30 }),
+  lerNotinha: (imagem) => rest('/functions/v1/ler-notinha', { method: 'POST', body: JSON.stringify({ imagem, tipo: 'image/jpeg' }) }),
+  salvarNotinha: (nota) => rpc('salvar_nota_papel', { nota }),
   leitura: (item, delta) => rpc('registrar_leitura', { item, delta }),
   vincular: (item, codigo, ean) => rpc('vincular_item', { item, codigo, ean_lido: ean || null }),
   async marcarNovo(item, ean) {
@@ -167,6 +169,8 @@ const demo = {
     s.notas.push({ id, chave_nfe: nf.chave_nfe, numero: nf.numero, serie: nf.serie, cnpj_fornecedor: nf.cnpj_fornecedor, fornecedor: nf.fornecedor, emitida_em: nf.emitida_em, volumes: nf.volumes, status: 'pendente', criado_em: new Date().toISOString(), itens });
     dSave(s); return id;
   },
+  async lerNotinha() { throw new Error('A leitura de notinha não existe no modo demonstração.'); },
+  async salvarNotinha() { throw new Error('Não existe no modo demonstração.'); },
   async buscar(q) {
     const s = dLoad(); const t = String(q || '').trim();
     if (!t) return delay([]);
