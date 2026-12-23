@@ -136,20 +136,60 @@ function supplierFields(row){
  <label>Representante<input name="rep" value="${escapeText(row.rep)}"></label>
  <label>Contato / canal<input name="contact" value="${escapeText(row.contact)}"></label>`
 }
-async function fetchProduct(code, signal){
+async function fetchLookup(method, args, signal){
  const {api}=await import('./data.js?v=15')
  if(!api.logado() || !(await api.temAcesso()))throw Error('login')
  const session=JSON.parse(localStorage.getItem('conf-sessao'))
  const config=window.TALENTO_CFG
- const response=await fetch(config.supabaseUrl+'/rest/v1/rpc/lookup_claim_product',{
+ const response=await fetch(config.supabaseUrl+'/rest/v1/rpc/'+method,{
   method:'POST',signal,
   headers:{apikey:config.anonKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
-  body:JSON.stringify({product_code:code})
+  body:JSON.stringify(args)
  })
  if(!response.ok)throw Error('lookup')
  return (await response.json())[0]
 }
+async function fetchProduct(code, signal){
+ return fetchLookup('lookup_claim_product',{product_code:code},signal)
+}
+function applyContact(fields, entry){
+ fields.rep.value=entry?.rep||''
+ fields.contact.value=entry?.contact||''
+}
+function connectContact(form){
+ const fields=form.elements
+ let supplier=fields.supplier.value.trim(), version=0
+ const status=document.createElement('small')
+ status.setAttribute('role','status')
+ fields.contact.parentElement.append(status)
+ fields.supplier.addEventListener('input',()=>{
+  version++
+  if(fields.supplier.value.trim()!==supplier){
+   applyContact(fields,null)
+   status.textContent=''
+  }
+ })
+ fields.supplier.addEventListener('blur',async()=>{
+  const name=fields.supplier.value.trim()
+  const request=++version
+  if(!name)return
+  supplier=name
+  const original={rep:fields.rep.value,contact:fields.contact.value}
+  status.textContent='Consultando contato cadastrado…'
+  try{
+   const entry=await fetchLookup('lookup_claim_supplier',{supplier_name:name})
+   if(request!==version||fields.supplier.value.trim()!==name||!form.isConnected)return
+   for(const key of ['rep','contact']){
+    if(!fields[key].value && fields[key].value===original[key])fields[key].value=entry?.[key]||''
+   }
+   status.textContent=entry?.contact?'Contato do cadastro de Compras. Confira se está atualizado.':'Contato não localizado. Preencha se necessário.'
+  }catch{
+   if(request===version)status.textContent='Consulta indisponível. Confira seu login na Conferência.'
+  }
+ })
+}
 function connectLookup(form){
+ connectContact(form)
  const fields=form.elements
  const info=form.querySelector('#lookupInfo')
  const choices=form.querySelector('#choices')
@@ -200,7 +240,11 @@ function connectLookup(form){
      return
     }
     const tied=list.length>1 && list[0].date===list[1].date
-    if(!tied)fill('supplier',list[0].name)
+    if(!tied){
+     const existing=fields.supplier.value.trim()
+     fill('supplier',list[0].name)
+     if(!existing || automatic.has('supplier'))applyContact(fields,list[0])
+    }
     info.textContent=tied?'Há mais de uma empresa na última data. Escolha a origem.':
       'Última movimentação encontrada em '+dateLabel(list[0].date)+'. Confira a empresa com a notinha.'
     for(const entry of list){
@@ -214,6 +258,7 @@ function connectLookup(form){
       }
       fields.supplier.value=entry.name
       automatic.set('supplier',entry.name)
+      applyContact(fields,entry)
      }
      choices.append(option)
     }
@@ -351,7 +396,9 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
   document.getElementById('extra').innerHTML=action===changeSupplier?supplierFields(row):
    [received,credited].includes(action)?`<label>Quantidade resolvida nesta ação<input name="amount" type="number" min="0.001" step="0.001" max="${balance}" required></label>`:
    action===shipped?'<label>Número da nota de remessa<input name="shipment" required></label>':''
+  if(action===changeSupplier)connectContact(form)
  }
+ if(form.elements.supplier)connectContact(form)
  bindForm('update',async values=>{
   const action=values.action
   const item=structuredClone(row)
