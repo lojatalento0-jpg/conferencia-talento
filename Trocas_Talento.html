@@ -178,7 +178,7 @@ function renderList(){
 const back='<button type="button" onclick="queue()">← Fila</button>'
 function schedule(row){
  return `<label>Responsável<select name="owner">${options(['Maicon','Joabe','Inês'],row.owner)}</select></label>
- <label>Próximo retorno<input name="due" type="date" required value="${row.due||today()}"></label>
+ <label>Cobrar de novo em<input name="due" type="date" required value="${row.due||today()}"></label>
  <label class="full">Próxima ação<input name="next" required pattern=".*\\S.*" value="${escapeText(row.next||'Conferir a origem e falar com o fornecedor')}"></label>`
 }
 function supplierFields(row){
@@ -369,7 +369,7 @@ function connectSearch(form){
 function createCase(seed={}){
  const requestId=crypto.randomUUID()
  page(`${back}<form id="newCase"><h1>Nova ocorrência</h1>
- <section class="box grid"><label>Origem<select name="place">${options(['Depósito','Pátio','Prateleira'],seed.place||(['Ademir','Anderson'].includes(actor.value)?'Pátio':'Depósito'))}</select></label>
+ <section class="box grid"><label>Origem<select name="place">${options(['Depósito','Pátio','Prateleira'],seed.place||(['Ademir','Anderson'].includes(actor.value.split(' ')[0])?'Pátio':'Depósito'))}</select></label>
  <label>Registrado por<select name="reporter" required></select></label><label>Código interno<input name="code" value="${escapeText(seed.code)}"></label>
  <label class="full">Buscar produto<input type="search" id="productSearch" maxlength="80" autocomplete="off" placeholder="Nome, código ou código de barras"></label>
  <label class="full">Ler código de barras (tire uma foto)<input type="file" id="barcodePhoto" accept="image/*" capture="environment"></label>
@@ -389,7 +389,7 @@ function createCase(seed={}){
  ${schedule({})}</section><button class="primary">Registrar ocorrência</button></form>`)
  const form=document.getElementById('newCase')
  const updateReporter=()=>{
-  form.elements.reporter.innerHTML='<option value="">Selecione</option>'+options(form.elements.place.value==='Pátio'?['Ademir','Anderson']:['Maicon','Cainan'])
+  form.elements.reporter.innerHTML='<option value="">Selecione</option>'+options(form.elements.place.value==='Pátio'?['Ademir','Anderson']:['Maicon','Cainan'],actor.value.split(' ')[0])
  }
  form.elements.place.onchange=updateReporter
  updateReporter()
