@@ -316,11 +316,64 @@ function connectLookup(form){
  if(!fields.unit.value){fields.unit.value='UN';automatic.set('unit','UN')}
  if(fields.code.value)search()
 }
+function connectSearch(form){
+ const box=form.querySelector('#productSearch'),photo=form.querySelector('#barcodePhoto')
+ const info=form.querySelector('#searchInfo'),found=form.querySelector('#found')
+ let timer,version=0
+ const clear=()=>{clearTimeout(timer);version++;found.replaceChildren();info.textContent=''}
+ function pick(product){
+  clear();box.value=''
+  const fields=form.elements
+  fields.code.value='';fields.code.dispatchEvent(new Event('input'))
+  fields.name.value='';fields.unit.value=''
+  fields.code.value=product.codigo_interno;fields.code.dispatchEvent(new Event('input'))
+ }
+ async function search(fromPhoto){
+  clear()
+  const q=box.value.trim(),current=version
+  if(q.length<2)return
+  info.textContent='Buscando…'
+  try{
+   const list=await jsonRequest('/rest/v1/rpc/search_claim_products',{q})
+   if(current!==version||!form.isConnected)return
+   if(fromPhoto&&list.length===1)return pick(list[0])
+   info.textContent=list.length?'Toque no produto certo.':'Nenhum produto encontrado. Confira ou preencha manualmente.'
+   for(const product of list){
+    const option=document.createElement('button')
+    option.type='button'
+    option.textContent=[product.descricao,product.marca,'cód. '+product.codigo_interno,product.unidade].filter(Boolean).join(' · ')
+    option.onclick=()=>pick(product)
+    found.append(option)
+   }
+  }catch{
+   if(current===version)info.textContent='Busca indisponível. Confira a conexão e tente de novo.'
+  }
+ }
+ box.addEventListener('input',()=>{clear();timer=setTimeout(search,330)})
+ box.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();search()}})
+ photo.addEventListener('change',async()=>{
+  const file=photo.files[0]
+  if(!file)return
+  clear();info.textContent='Lendo o código de barras…'
+  try{
+   const {lerFoto}=await import('./scanner.js?v=3')
+   const code=await lerFoto(file)
+   if(!form.isConnected)return
+   if(!code){info.textContent='Não consegui ler. Tire outra foto, mais perto, ou busque pelo nome.';return}
+   box.value=code
+   await search(true)
+  }catch{info.textContent='Leitor indisponível. Busque pelo nome ou código.'}
+  finally{photo.value=''}
+ })
+}
 function createCase(seed={}){
  const requestId=crypto.randomUUID()
  page(`${back}<form id="newCase"><h1>Nova ocorrência</h1>
  <section class="box grid"><label>Origem<select name="place">${options(['Depósito','Pátio','Prateleira'],seed.place||(['Ademir','Anderson'].includes(actor.value)?'Pátio':'Depósito'))}</select></label>
  <label>Registrado por<select name="reporter" required></select></label><label>Código interno<input name="code" value="${escapeText(seed.code)}"></label>
+ <label class="full">Buscar produto<input type="search" id="productSearch" maxlength="80" autocomplete="off" placeholder="Nome, código ou código de barras"></label>
+ <label class="full">Ler código de barras (tire uma foto)<input type="file" id="barcodePhoto" accept="image/*" capture="environment"></label>
+ <div class="full"><small id="searchInfo" role="status"></small><div class="bar" id="found"></div></div>
  <div class="full"><div id="lookupInfo" role="status"></div><div class="bar" id="choices"></div></div>
  <label class="full">Produto<input name="name" required value="${escapeText(seed.name)}"></label>
  <label>Quantidade afetada<input type="number" name="qty" step="0.001" min="0.001" required value="1"></label>
@@ -341,6 +394,7 @@ function createCase(seed={}){
  form.elements.place.onchange=updateReporter
  updateReporter()
  connectLookup(form)
+ connectSearch(form)
  bindForm('newCase',async (values,form)=>{
   if(form.querySelector('button.primary').disabled)throw Error('Aguarde a consulta.')
   if(!values.reporter)throw Error('Selecione quem está registrando.')
