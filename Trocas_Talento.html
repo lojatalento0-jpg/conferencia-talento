@@ -34,23 +34,23 @@ main{overflow-wrap:anywhere}img{width:105px;height:82px;object-fit:cover;border-
 #notice{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#202324;color:white;padding:14px 20px;border-radius:10px;width:max-content;max-width:90%;z-index:5}
 @media(max-width:650px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr;gap:8px}.stats button{padding:9px 13px}.ticket{display:grid;grid-template-columns:1fr}.box,main{padding:14px}nav{padding:10px 14px}.row button.primary{width:100%}}
 </style>
-<header><nav><strong class="logo">TALENTO</strong><span>Piloto · Perfis simulados</span><select id="actor" aria-label="Simular usuário"></select></nav></header>
-<div style="background:#fff1bf;padding:10px;text-align:center">Teste com dados fictícios. Ocorrências e fotos ficam só neste navegador. <a href="./" target="_blank" rel="noopener">Entrar na Conferência</a> para buscar produtos.</div><main id="screen"></main>
+<header><nav><strong class="logo">TALENTO</strong><span>Trocas e Assistência</span><select id="actor" aria-label="Usuário conectado"></select></nav></header>
+<div style="padding:10px;text-align:center;background:#e4f3e9">Ocorrências e fotos salvas na fila compartilhada da Talento.</div><main id="screen"></main>
 <div id="notice" role="status" hidden></div>
 <script src="./config.js?v=1"></script>
 <script>
 const screenRoot=document.querySelector('#screen')
 const actor=document.querySelector('#actor')
-const people=['Maico','Ademir','Anderson','Caíne','Joabe','Inês']
+const people=[]
 const escapeText=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const options=(values,selected)=>values.map(value=>'<option '+(value===selected?'selected':'')+'>'+escapeText(value)+'</option>').join('')
 actor.innerHTML=options(people)
 const today=()=>new Date().toLocaleDateString('sv-SE')
 const dateLabel=date=>date.split('-').reverse().join('/')
 const closed=item=>['Concluído','Encerrado sem solução'].includes(item.state)
-const manager=()=>['Joabe','Inês'].includes(actor.value)
-const lead=()=>manager()||actor.value==='Maico'
-let db,records=[],filter=0,query='',stage='',timer
+const manager=()=>profile?.role==='admin'
+const lead=()=>manager()||profile?.role==='manager'
+let records=[],filter=0,query='',stage='',timer
 function notify(message){
  const notice=document.querySelector('#notice')
  notice.textContent=message
@@ -59,36 +59,84 @@ function notify(message){
  timer=setTimeout(()=>notice.hidden=true,4800)
 }
 function page(content){
- screenRoot.innerHTML=content+'<footer>Teste neste navegador · Perfis simulados · Sem sincronização com a loja</footer>'
+ screenRoot.innerHTML=content+'<footer>Talento · Registros compartilhados com acesso pelo login</footer>'
  window.scrollTo(0,0)
 }
-function requestResult(request){
- return new Promise((resolve,reject)=>{
-  request.onsuccess=()=>resolve(request.result)
-  request.onerror=()=>reject(request.error)
- })
+let profile=null
+const uploadedFiles=new WeakMap()
+async function cloudRequest(path,options={},retry=true){
+ const config=window.TALENTO_CFG
+ let session=JSON.parse(localStorage.getItem('conf-sessao')||'null')
+ if(!session)throw Error('Entre com seu login para continuar.')
+ const response=await fetch(config.supabaseUrl+path,{...options,headers:{apikey:config.anonKey,Authorization:'Bearer '+session.access_token,...options.headers}})
+ if(response.status===401&&retry){
+  const refresh=await fetch(config.supabaseUrl+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{apikey:config.anonKey,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:session.refresh_token})})
+  if(!refresh.ok)throw Error('Sessão expirada. Entre novamente.')
+  localStorage.setItem('conf-sessao',JSON.stringify(await refresh.json()))
+  return cloudRequest(path,options,false)
+ }
+ if(!response.ok){let body;try{body=await response.json()}catch{};throw Error(body?.message||body?.error||'Falha de conexão. Tente novamente.')}
+ return response
+}
+async function jsonRequest(path,args){
+ return (await cloudRequest(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(args)})).json()
 }
 async function readAll(){
- records=await requestResult(db.transaction('cases').objectStore('cases').getAll())
+ const result=await (await cloudRequest('/rest/v1/claim_cases?select=*&order=updated_at.desc')).json()
+ records=result.map(row=>({...row.data,id:row.id,version:row.version,requestId:row.request_id,createdBy:row.created_by,history:row.history}))
 }
 async function save(item,event){
- const tx=db.transaction('cases','readwrite')
- const table=tx.objectStore('cases')
- const done=new Promise((resolve,reject)=>{
-  tx.oncomplete=resolve
-  tx.onabort=()=>reject(Error('Falha ao salvar. Confira o espaço no dispositivo.'))
- })
- const current=await requestResult(table.getAll())
- const prior=current.find(row=>row.id===item.id)
- if(prior?.version!==item.version) throw Error('O caso mudou em outra aba. Volte à fila e abra novamente.')
- const key=row=>[row.supplier.trim(),row.invoice.trim(),row.code.trim()||row.name.trim()].join('|').toUpperCase()
- if(item.invoice && current.some(row=>row.id!==item.id && key(row)===key(item))) throw Error('Já existe um caso para este fornecedor, nota e produto. Consulte a fila.')
- item.version=(item.version||0)+1
- item.history.unshift({actor:actor.value,at:new Date().toLocaleString('pt-BR'),event})
- if(!item.id) item.id=Math.max(0,...current.map(row=>row.id))+1
- table.put(item)
- await done
+ const photos=[]
+ for(const photo of item.photos){
+  if(photo.path){photos.push({path:photo.path,kind:photo.kind,name:photo.name});continue}
+  const file=photo.file
+  if(file.size>15728640)throw Error('A foto excede 15 MB.')
+  let path=uploadedFiles.get(file)
+  if(!path){
+   path=profile.user_id+'/'+crypto.randomUUID()
+   await cloudRequest('/storage/v1/object/claim-photos/'+path,{method:'POST',headers:{'Content-Type':file.type},body:file})
+   uploadedFiles.set(file,path)
+  }
+  photos.push({path,kind:photo.kind,name:file.name})
+ }
+ const result=await jsonRequest('/rest/v1/rpc/save_claim',{payload:{...item,photos},expected_version:item.version||0,request_key:item.requestId,event_text:event})
+ item.id=result.id
+ item.version=result.version
+ item.history=result.history
+ item.photos=photos
  await readAll()
+}
+async function fetchLookup(method,args,signal){return (await jsonRequest('/rest/v1/rpc/'+method,args))[0]}
+async function showPhoto(photo){return photo.path?(await cloudRequest('/storage/v1/object/authenticated/claim-photos/'+photo.path)).blob():photo.file}
+function login(message=''){
+ profile=null
+ actor.innerHTML='<option>Identificação pelo login</option>'
+ actor.disabled=true
+ page('<form id="login" class="box grid"><h1 class="full">Entre para acessar as trocas</h1><p class="full">'+escapeText(message)+'</p><label class="full">E-mail<input type="email" name="email" required autocomplete="username"></label><label class="full">Senha<input type="password" name="password" required autocomplete="current-password"></label><button class="primary full">Entrar</button></form>')
+ document.getElementById('login').onsubmit=async event=>{
+  event.preventDefault()
+  const form=event.target,button=form.querySelector('button')
+  button.disabled=true
+  try{
+   const {api}=await import('./data.js?v=15')
+   await api.entrar(form.elements.email.value.trim(),form.elements.password.value)
+   await start()
+  }catch(error){notify(error.message)}
+  finally{button.disabled=false}
+ }
+}
+function logout(){localStorage.removeItem('conf-sessao');records=[];login()}
+async function start(){
+ try{
+  if(!localStorage.getItem('conf-sessao')){login();return}
+  const users=await (await cloudRequest('/rest/v1/claim_users?select=user_id,name,role,can_ship')).json()
+  profile=users[0]
+  if(!profile){login('Este login ainda precisa ser liberado para Trocas.');return}
+  actor.innerHTML='<option>'+escapeText(profile.name)+'</option>'
+  actor.disabled=true
+  await readAll()
+  queue()
+ }catch(error){login(error.message)}
 }
 function bindForm(id,action){
  document.getElementById(id).onsubmit=async event=>{
@@ -99,15 +147,15 @@ function bindForm(id,action){
   actor.disabled=true
   try{await action(Object.fromEntries(new FormData(form)),form)}
   catch(error){notify(error.message)}
-  finally{delete form.dataset.busy;actor.disabled=false}
+  finally{delete form.dataset.busy;actor.disabled=true}
  }
 }
 const stages=['Fornecedor a confirmar','Aberto','Aguardando fornecedor','Aguardando troca ou conserto','Concluído','Encerrado sem solução']
-const visible=()=>records.filter(row=>lead()||row.author===actor.value)
+const visible=()=>records
 function queue(){
  page(`<div class="row"><div><h1>Trocas e assistência</h1><p class="muted">Fila de ocorrências · ${dateLabel(today())}</p></div>
  <button class="primary" onclick="createCase()">＋ Nova ocorrência</button></div>
- <div class="stats"></div>
+ <p><button onclick="start()">Atualizar fila</button> <button onclick="logout()">Sair</button></p><div class="stats"></div>
  <div class="bar"><input id="search" placeholder="Produto, código, nota ou fornecedor" aria-label="Pesquisar" value="${escapeText(query)}">
  <select id="stage" aria-label="Etapa"><option value="">Todas as etapas</option>${options(stages,stage)}</select></div><div id="list"></div>`)
  document.querySelector('#search').oninput=e=>{query=e.target.value;renderList()}
@@ -126,7 +174,7 @@ function renderList(){
 }
 const back='<button type="button" onclick="queue()">← Fila</button>'
 function schedule(row){
- return `<label>Responsável<select name="owner">${options(['Maico','Joabe','Inês'],row.owner)}</select></label>
+ return `<label>Responsável<select name="owner">${options(['Maicon','Joabe','Inês'],row.owner)}</select></label>
  <label>Próximo retorno<input name="due" type="date" required value="${row.due||today()}"></label>
  <label class="full">Próxima ação<input name="next" required pattern=".*\\S.*" value="${escapeText(row.next||'Conferir a origem e falar com o fornecedor')}"></label>`
 }
@@ -136,26 +184,8 @@ function supplierFields(row){
  <label>Representante<input name="rep" value="${escapeText(row.rep)}"></label>
  <label>Contato / canal<input name="contact" value="${escapeText(row.contact)}"></label>`
 }
-async function fetchLookup(method, args, signal){
- const {api}=await import('./data.js?v=15')
- if(!api.logado() || !(await api.temAcesso()))throw Error('login')
- const session=JSON.parse(localStorage.getItem('conf-sessao'))
- const config=window.TALENTO_CFG
- const response=await fetch(config.supabaseUrl+'/rest/v1/rpc/'+method,{
-  method:'POST',signal,
-  headers:{apikey:config.anonKey,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
-  body:JSON.stringify(args)
- })
- if(!response.ok)throw Error('lookup')
- return (await response.json())[0]
-}
-async function fetchProduct(code, signal){
- return fetchLookup('lookup_claim_product',{product_code:code},signal)
-}
-function applyContact(fields, entry){
- fields.rep.value=entry?.rep||''
- fields.contact.value=entry?.contact||''
-}
+async function fetchProduct(code,signal){return fetchLookup('lookup_claim_product',{product_code:code},signal)}
+function applyContact(fields,entry){fields.rep.value=entry?.rep||'';fields.contact.value=entry?.contact||''}
 function connectContact(form){
  const fields=form.elements
  let supplier=fields.supplier.value.trim(), version=0
@@ -284,9 +314,10 @@ function connectLookup(form){
  if(fields.code.value)search()
 }
 function createCase(seed={}){
+ const requestId=crypto.randomUUID()
  page(`${back}<form id="newCase"><h1>Nova ocorrência</h1>
  <section class="box grid"><label>Origem<select name="place">${options(['Depósito','Pátio','Prateleira'],seed.place||(['Ademir','Anderson'].includes(actor.value)?'Pátio':'Depósito'))}</select></label>
- <label>Código interno<input name="code" value="${escapeText(seed.code)}"></label>
+ <label>Registrado por<select name="reporter" required></select></label><label>Código interno<input name="code" value="${escapeText(seed.code)}"></label>
  <div class="full"><div id="lookupInfo" role="status"></div><div class="bar" id="choices"></div></div>
  <label class="full">Produto<input name="name" required value="${escapeText(seed.name)}"></label>
  <label>Quantidade afetada<input type="number" name="qty" step="0.001" min="0.001" required value="1"></label>
@@ -300,9 +331,16 @@ function createCase(seed={}){
  <label>Assinatura do motorista<select name="signature">${options(['Pendente','Assinada','Não se aplica'])}</select></label>
  <label>Solução solicitada<input name="solution" required value="Reposição"></label>
  ${schedule({})}</section><button class="primary">Registrar ocorrência</button></form>`)
- connectLookup(document.getElementById('newCase'))
+ const form=document.getElementById('newCase')
+ const updateReporter=()=>{
+  form.elements.reporter.innerHTML='<option value="">Selecione</option>'+options(form.elements.place.value==='Pátio'?['Ademir','Anderson']:['Maicon','Cainan'])
+ }
+ form.elements.place.onchange=updateReporter
+ updateReporter()
+ connectLookup(form)
  bindForm('newCase',async (values,form)=>{
   if(form.querySelector('button.primary').disabled)throw Error('Aguarde a consulta.')
+  if(!values.reporter)throw Error('Selecione quem está registrando.')
   if(!values.name.trim()||!values.unit.trim()||!values.solution.trim())throw Error('Preencha produto, unidade e solução.')
   if(values.place!=='Prateleira'&&!values.invoice.trim())throw Error('Informe o número da notinha.')
   if(values.place==='Prateleira'&&!values.code.trim())throw Error('Informe o código interno.')
@@ -314,14 +352,14 @@ function createCase(seed={}){
    }
    delete values[key]
   }
-  const item={...values,qty:Number(values.qty),author:actor.value,history:[],photos,resolved:0,state:values.supplier.trim()?stages[1]:stages[0],source:seed.source}
-  await save(item,'Ocorrência registrada · '+item.reason+' · '+item.signature)
+  const item={...values,qty:Number(values.qty),requestId,author:profile.name,history:[],photos,resolved:0,state:values.supplier.trim()?stages[1]:stages[0],source:seed.source}
+  await save(item,'Ocorrência registrada por '+item.reporter+' · '+item.place+' · '+item.reason+' · '+item.signature)
   filter=0;query='';stage=''
   detail(item.id)
  })
 }
 let urls=[]
-function detail(id){
+async function detail(id){
  const row=visible().find(item=>item.id===id)
  if(!row)return queue()
  const text=escapeText
@@ -329,7 +367,7 @@ function detail(id){
  const balance=Number((row.qty-row.resolved).toFixed(3))
  const actions=['Acompanhar']
  if(lead())actions.push('Atualizar fornecedor e contato','Registrar envio ao fornecedor','Registrar acordo','Solicitar remessa')
- if(actor.value==='Joabe')actions.push('Registrar nota de remessa emitida')
+ if(profile.can_ship)actions.push('Registrar nota de remessa emitida')
  actions.push('Receber reposição ou conserto','Anexar comprovante')
  if(lead())actions.push('Registrar crédito ou reembolso','Concluir com comprovante')
  if(manager())actions.push('Encerrar sem solução')
@@ -340,8 +378,9 @@ Quantidade afetada: ${row.qty} ${row.unit}
 Ocorrência: ${row.reason}. ${row.note}
 Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
  urls.forEach(url=>URL.revokeObjectURL(url))
- urls=row.photos.map(photo=>URL.createObjectURL(photo.file))
- page(`${back}<section class="box"><div class="row"><small>Ocorrência #${id} · ${row.place} · ${row.author}</small><span class="badge">${row.state}</span></div>
+ try{urls=await Promise.all(row.photos.map(async photo=>URL.createObjectURL(await showPhoto(photo))))}
+ catch(error){notify('Não foi possível abrir os anexos. '+error.message);return}
+ page(`${back}<section class="box"><div class="row"><small>Ocorrência #${id} · ${row.place} · ${text(row.reporter||row.author)} · Login ${text(row.author)}</small><span class="badge">${row.state}</span></div>
  <h1>${text(row.name)}</h1><p>${text(row.code)} · ${row.qty} ${text(row.unit)} · ${text(row.reason)}</p>
  <p>${text(row.note)}</p><p>Local físico · ${text(row.location||'Sem local indicado')}</p>
  <p>NF ${text(row.invoice||'a identificar')} · ${text(row.supplier||'Fornecedor a confirmar')}</p>
@@ -376,7 +415,7 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
   selected.forEach(input=>{
    const link=document.createElement('a')
    link.href=urls[input.value]
-   link.download=row.photos[input.value].file.name
+   link.download=row.photos[input.value].name||'foto.jpg'
    link.click()
   })
  }
@@ -424,7 +463,7 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
   if(action===shipped){
    if(!values.shipment.trim())throw Error('Informe a nota de remessa.')
    item.shipment=values.shipment.trim()
-   values.owner='Maico';values.next='Conferir retorno da remessa'
+   values.owner='Maicon';values.next='Conferir retorno da remessa'
   }
   if([received,credited].includes(action)){
    if(!item.supplier.trim())throw Error('O responsável precisa confirmar o fornecedor.')
@@ -432,7 +471,7 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
    if(!(amount>0&&amount<=balance))throw Error('Quantidade superior ao saldo ou inválida.')
    item.resolved=Number((item.resolved+amount).toFixed(3))
    item.state=stages[3]
-   values.owner='Maico'
+   values.owner='Maicon'
    values.next=item.qty===item.resolved?'Conferir comprovante e concluir':'Cobrar saldo pendente'
   }
   if(action===done){
@@ -453,16 +492,5 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
   notify('Atualização registrada.')
  })
 }
-actor.onchange=async()=>{await readAll();filter=0;query='';stage='';queue()}
-async function start(){
- const request=indexedDB.open('talento-assistance-pilot',1)
- request.onupgradeneeded=()=>request.result.createObjectStore('cases',{keyPath:'id'})
- db=await requestResult(request)
- await readAll()
- const seed=sessionStorage.getItem('talento-assistance-seed')
- sessionStorage.removeItem('talento-assistance-seed')
- if(seed)createCase(JSON.parse(seed))
- else queue()
-}
-start().catch(()=>page('<h2>Armazenamento indisponível</h2>Abra o arquivo em uma janela normal do Chrome ou Edge com armazenamento local permitido.'))
+start()
 </script></html>
