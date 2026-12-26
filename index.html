@@ -8,13 +8,17 @@
 <link rel="manifest" href="manifest.json?v=1">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=26">
+<link rel="stylesheet" href="styles.css?v=26b">
 </head>
 <body>
 <header class="top">
   <button type="button" id="voltar" class="btn-x" aria-label="Voltar para a fila" hidden>←</button>
   <div class="top-txt"><h1 id="titulo">Conferência de Entrada</h1><span id="sub" class="sub"></span></div>
+  <a id="portal" class="btn" href="../portal-talento/" hidden>← Portal</a>
 </header>
+<script>/* Only who signed in through the Portal sees the way back; the depot opening the icon must not leave the app. */
+try{document.getElementById('portal').hidden=!localStorage.getItem('talento-portal-session');}catch(e){}
+</script>
 <div id="demo" class="demo" hidden>Modo demonstração: dados de exemplo, nada vai para a loja. <button type="button" class="link" data-act="reset-demo">Recomeçar</button></div>
 <main id="main" aria-live="polite"><p class="vazio">Carregando…</p></main>
 
