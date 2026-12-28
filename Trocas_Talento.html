@@ -124,14 +124,19 @@ function login(message=''){
   const form=event.target,button=form.querySelector('button')
   button.disabled=true
   try{
-   const {api}=await import('./data.js?v=15')
+   const {api}=await import('./data.js?v=39b')
    await api.entrar(form.elements.email.value.trim(),form.elements.password.value)
    await start()
   }catch(error){notify(error.message)}
   finally{button.disabled=false}
  }
 }
-function logout(){localStorage.removeItem('conf-sessao');records=[];login()}
+async function logout(){
+ const session=JSON.parse(localStorage.getItem('conf-sessao')||'null')
+ localStorage.removeItem('conf-sessao');records=[];login()
+ const ended=await import('./data.js?v=39b').then(({encerrar})=>encerrar(session)).catch(()=>false)
+ if(!ended)notify('Você saiu neste aparelho. Não foi possível confirmar a saída no servidor.')
+}
 async function start(){
  try{
   if(!localStorage.getItem('conf-sessao')){login();return}
@@ -175,13 +180,13 @@ function renderList(){
  const result=rows.filter(groups[filter]).filter(row=>(!stage||row.state===stage)&&[row.id,row.name,row.code,row.invoice,row.supplier,row.owner].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
  result.sort((a,b)=>Number(closed(a))-Number(closed(b))||a.due.localeCompare(b.due)||b.id-a.id)
  document.querySelector('#list').innerHTML=result.map(row=>`<button class="ticket" onclick="detail(${row.id})"><div><small>#${row.id} · ${escapeText(row.place)} · NF ${escapeText(row.invoice||'a identificar')}</small>
- <b>${escapeText(row.name)}</b>${escapeText(row.reason)} · ${row.qty} ${escapeText(row.unit)} · ${escapeText(row.supplier||'Fornecedor a confirmar')}</div>
- <span class="badge ${closed(row)?'good':'wait'}">${row.state}</span><div>${closed(row)?'Encerrado':`<span class="badge ${row.due<today()?'bad':''}">${row.owner} · ${dateLabel(row.due)}</span><br>${escapeText(row.next)}`}</div></button>`).join('')||'<div class="box">'+(rows.length?'Nenhum caso neste filtro.':'Nenhuma ocorrência neste perfil. Use <b>Nova ocorrência</b> para registrar uma avaria ou falta.')+'</div>'
+ <b>${escapeText(row.name)}</b>${escapeText(row.reason)} · ${escapeText(row.qty)} ${escapeText(row.unit)} · ${escapeText(row.supplier||'Fornecedor a confirmar')}</div>
+ <span class="badge ${closed(row)?'good':'wait'}">${escapeText(row.state)}</span><div>${closed(row)?'Encerrado':`<span class="badge ${row.due<today()?'bad':''}">${escapeText(row.owner)} · ${escapeText(dateLabel(row.due))}</span><br>${escapeText(row.next)}`}</div></button>`).join('')||'<div class="box">'+(rows.length?'Nenhum caso neste filtro.':'Nenhuma ocorrência neste perfil. Use <b>Nova ocorrência</b> para registrar uma avaria ou falta.')+'</div>'
 }
 const back='<button type="button" onclick="queue()">← Fila</button>'
 function schedule(row){
  return `<label>Responsável<select name="owner">${options(['Maicon','Joabe','Inês'],row.owner)}</select></label>
- <label>Cobrar de novo em<input name="due" type="date" required value="${row.due||today()}"></label>
+ <label>Cobrar de novo em<input name="due" type="date" required value="${escapeText(row.due||today())}"></label>
  <label class="full">Próxima ação<input name="next" required pattern=".*\\S.*" value="${escapeText(row.next||'Conferir a origem e falar com o fornecedor')}"></label>`
 }
 function supplierFields(row){
@@ -474,15 +479,15 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
  urls.forEach(url=>URL.revokeObjectURL(url))
  try{urls=await Promise.all(row.photos.map(async photo=>URL.createObjectURL(await showPhoto(photo))))}
  catch(error){notify('Não foi possível abrir os anexos. '+error.message);return}
- page(`${back}<section class="box"><div class="row"><small>Ocorrência #${id} · ${row.place} · ${text(row.reporter||row.author)} · Login ${text(row.author)}</small><span class="badge">${row.state}</span></div>
- <h1>${text(row.name)}</h1><p>${text(row.code)} · ${row.qty} ${text(row.unit)} · ${text(row.reason)}</p>
+ page(`${back}<section class="box"><div class="row"><small>Ocorrência #${id} · ${text(row.place)} · ${text(row.reporter||row.author)} · Login ${text(row.author)}</small><span class="badge">${text(row.state)}</span></div>
+ <h1>${text(row.name)}</h1><p>${text(row.code)} · ${text(row.qty)} ${text(row.unit)} · ${text(row.reason)}</p>
  <p>${text(row.note)}</p><p>Local físico · ${text(row.location||'Sem local indicado')}</p>
  <p>NF ${text(row.invoice||'a identificar')} · ${text(row.supplier||'Fornecedor a confirmar')}</p>
- <p>Pedido · ${text(row.solution)} · Quantidade resolvida ${row.resolved} de ${row.qty}</p>
- <p class="badge ${row.signature==='Pendente'?'bad':''}">Assinatura · ${row.signature}</p>
- ${pending?'<p>'+row.owner+' · '+dateLabel(row.due)+' · '+text(row.next)+'</p>':''}
+ <p>Pedido · ${text(row.solution)} · Quantidade resolvida ${text(row.resolved)} de ${text(row.qty)}</p>
+ <p class="badge ${row.signature==='Pendente'?'bad':''}">Assinatura · ${text(row.signature)}</p>
+ ${pending?'<p>'+text(row.owner)+' · '+text(dateLabel(row.due))+' · '+text(row.next)+'</p>':''}
  </section>
- <section class="box"><h2>Fotos e documentos</h2><div class="bar">${row.photos.map((p,i)=>`<div><a href="${urls[i]}" target="_blank" rel="noopener"><img src="${urls[i]}" alt="${p.kind}"></a><label><span><input type="checkbox" class="pick" value="${i}"> ${p.kind}</span></label></div>`).join('')||'Sem anexos'}</div></section>
+ <section class="box"><h2>Fotos e documentos</h2><div class="bar">${row.photos.map((p,i)=>`<div><a href="${urls[i]}" target="_blank" rel="noopener"><img src="${urls[i]}" alt="${text(p.kind)}"></a><label><span><input type="checkbox" class="pick" value="${i}"> ${text(p.kind)}</span></label></div>`).join('')||'Sem anexos'}</div></section>
  ${lead()&&pending&&row.supplier.trim()?`<section class="box"><h2>Mensagem ao representante</h2><p>${text(row.contact||'Contato a confirmar')}</p>
  <textarea id="message" rows="7">${text(message)}</textarea><div class="bar"><button id="copy">Copiar mensagem</button><button id="download">Baixar fotos marcadas</button></div>
  <small>Revise o texto e anexe as fotos no canal habitual. Depois registre o envio abaixo.</small></section>`:''}
@@ -494,7 +499,7 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
  ${photoField('Adicionar foto','Comprovante')}
  <div class="grid full" id="plan">${schedule(row)}</div>
  <button class="dark full">Salvar atualização</button></form>`:''}
- <section class="box"><h2>Histórico</h2>${row.history.map(h=>`<article><small>${h.at} · ${h.actor}</small><br>${text(h.event)}</article>`).join('')}</section>`)
+ <section class="box"><h2>Histórico</h2>${row.history.map(h=>`<article><small>${text(h.at)} · ${text(h.actor)}</small><br>${text(h.event)}</article>`).join('')}</section>`)
  if(!pending)return
  if(document.getElementById('copy')){
  document.getElementById('copy').onclick=async()=>{

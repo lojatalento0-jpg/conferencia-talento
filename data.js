@@ -16,6 +16,19 @@ const DEMO_GRUPOS = [
 const SK = 'conf-sessao';
 let sess = null;
 try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) { sess = null; }
+// Ends the session on the server too. The token lasts 1h: when it expired, renew once just to be able to end it (same as the Portal).
+export async function encerrar(s) {
+  if (!s) return true;
+  const post = (path, token, body) => fetch(CFG.supabaseUrl + '/auth/v1/' + path, { method: 'POST', keepalive: true, headers: { apikey: CFG.anonKey, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  try {
+    const r = await post('logout?scope=local', s.access_token);
+    if (r.ok || r.status === 404) return true;
+    if (r.status !== 401 && r.status !== 403) return false;
+    const n = await post('token?grant_type=refresh_token', CFG.anonKey, { refresh_token: s.refresh_token });
+    if (!n.ok) return n.status === 400 || n.status === 401; // refresh token refused: the session is already over
+    return (await post('logout?scope=local', (await n.json()).access_token)).ok;
+  } catch (_) { return false; }
+}
 const saveSess = (s) => { sess = s; if (s) localStorage.setItem(SK, JSON.stringify(s)); else localStorage.removeItem(SK); };
 
 async function auth(grant, body) {
@@ -44,7 +57,7 @@ const remote = {
   logado: () => !!sess,
   usuarioId: () => sess?.user?.id || null,
   entrar: (email, senha) => auth('password', { email, password: senha }),
-  sair: () => saveSess(null),
+  sair() { let s = sess; try { s = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {} saveSess(null); return encerrar(s); }, // Trocas may have renewed the shared session
   temAcesso: () => rpc('pode_conferir', {}),
   ehEscritorio: () => rpc('eh_escritorio', {}),
   ehXml: () => rpc('eh_xml', {}),
@@ -155,7 +168,7 @@ const demo = {
   logado: () => true,
   usuarioId: () => /[?&]deposito=1/.test(location.search) ? 'demo-deposito' : 'demo-escritorio',
   entrar: async () => {},
-  sair: () => {},
+  sair: async () => true,
   temAcesso: async () => true,
   ehEscritorio: async () => !/[?&]deposito=1/.test(location.search),
   sendReport: async () => 'demo-only',

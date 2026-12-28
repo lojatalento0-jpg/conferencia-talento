@@ -1,5 +1,5 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=39';
+import { api, DEMO, statusItem } from './data.js?v=39b';
 import { cstEntrada, chaveValida, lerChave, soDigitos, parseNFe } from './nfe.js?v=6';
 import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
@@ -382,8 +382,9 @@ function conferirTrava() {
   pararLeitor(); telaPin(!p);
 }
 function sairDoCelular(msg) {
-  localStorage.removeItem(PK); api.sair(); S.acesso = undefined; $('#pin').hidden = true;
+  localStorage.removeItem(PK); const fim = api.sair(); S.acesso = undefined; $('#pin').hidden = true;
   rota(); if (msg) toast(msg, 'erro');
+  fim.then((ok) => { if (!ok) toast('Você saiu neste aparelho. Não foi possível confirmar a saída no servidor.', 'erro'); });
 }
 const abrirTrava = () => { $('#pin').hidden = true; $('#pin').innerHTML = ''; };
 async function enviarPin(form) {
