@@ -30,7 +30,10 @@ async function rest(path, opt = {}, retry = true) {
     try { await auth('refresh_token', { refresh_token: sess.refresh_token }); } catch (e) { saveSess(null); throw e; }
     return rest(path, opt, false);
   }
-  if (!r.ok) throw new Error('Servidor respondeu ' + r.status + ': ' + (await r.text()).slice(0, 160));
+  if (!r.ok) {
+    const t = await r.text(); let m; try { m = JSON.parse(t); } catch (_) { m = {}; }
+    throw new Error(m.code === 'P0001' ? m.message : 'Servidor respondeu ' + r.status + ': ' + t.slice(0, 160)); // P0001 = our own sentence, written for the user
+  }
   const body = await r.text();
   return body ? JSON.parse(body) : null;
 }
@@ -72,7 +75,7 @@ const remote = {
     await rest('/rest/v1/notas_recebimento_itens?id=eq.' + encodeURIComponent(item), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ foto_path: path, atualizado_em: new Date().toISOString() }) });
   },
   salvarXml: (xml) => rpc('salvar_nota_xml', { nota: parseNFe(xml) }),
-  buscar: (q) => rpc('buscar_produto_rapido', { q, limite: 30 }),
+  buscar: (q) => rpc('buscar_produto_conferencia', { q, limite: 30 }),
   lerNotinha: (imagem) => rest('/functions/v1/ler-notinha', { method: 'POST', body: JSON.stringify({ imagem, tipo: 'image/jpeg' }) }),
   salvarNotinha: (nota) => rpc('salvar_nota_papel', { nota }),
   leitura: (item, delta) => rpc('registrar_leitura', { item, delta }),
@@ -83,11 +86,17 @@ const remote = {
     if (ean) await rest('/rest/v1/notas_recebimento_itens?ean=is.null&id=eq.' + encodeURIComponent(item), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ ean }) });
   },
   terminarConferencia: (nota) => rpc('terminar_conferencia', { nota }),
+  // repeated barcodes: migration conferencia_codigos_repetidos
+  avisarRepetido: (ean, nota) => rpc('avisar_codigo_repetido', { p_ean: ean, p_nota: nota }),
+  listarRepetidos: () => rpc('listar_codigos_repetidos', {}),
+  inativarRepetido: (ean, codigo, fica) => rpc('inativar_codigo_repetido', { p_ean: ean, p_codigo: codigo, p_fica: fica }),
+  repetidoDiferentes: (ean) => rpc('codigo_repetido_diferentes', { p_ean: ean }),
+  repetidoFeito: (ean) => rpc('codigo_repetido_feito', { p_ean: ean }),
   marcarLancada: (id) => rest('/rest/v1/notas_recebimento?id=eq.' + encodeURIComponent(id), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'lancada', lancada_em: new Date().toISOString() }) }),
 };
 
 /* ---------------- DEMO ---------------- */
-const DK = 'conf-demo-v2'; // v2: sample access key with a valid check digit
+const DK = 'conf-demo-v3'; // v3: sample products sharing a barcode
 const SAMPLE_PRODUTOS = [
   ['10231', 'TUBO PVC SOLDAVEL 50MM 6M', 'TIGRE', '7891960805013', 'BR'],
   ['10232', 'TUBO PVC SOLDAVEL 25MM 6M', 'TIGRE', '7891960805006', 'BR'],
@@ -99,6 +108,12 @@ const SAMPLE_PRODUTOS = [
   ['30500', 'TORNEIRA JARDIM 1/2 METAL', 'DOCOL', '7891234567001', 'UN'],
   ['30510', 'REGISTRO GAVETA 3/4', 'DOCOL', '7891234567018', 'UN'],
   ['40001', 'COLA PVC 175G', 'TIGRE', '7891960700011', 'UN'],
+  ['20990', 'CIMENTO VOTORAN CP-II SACO 50KG', '', '7896097800017', 'SC'],
+  ['50101', 'DISCO FLAP GRAO 40 115X22MM', 'MODELO', '7890000000017', 'UN'],
+  ['50347', 'DISCO DESBASTE FLAP GRAO 40 115X22', 'MODELO', '7890000000017', 'UN'],
+  ['60010', 'TELHA TRANSPARENTE 2,13 X 0,50', '', '60010001', 'UN'],
+  ['60755', 'BATEDEIRA 220V PRETA 2 TIGELAS', '', '60010001', 'UN'],
+  ['60760', 'BATEDEIRA PRETA 220V C/ 2 TIGELAS', '', '60010001', 'UN'],
 ].map(([codigo_interno, descricao, marca, ean_principal, unidade]) => ({ codigo_interno, descricao, marca, ean_principal, unidade }));
 
 const SAMPLE_XML = `<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe42261200000000000191550010000123451000012340" versao="4.00">
@@ -121,12 +136,19 @@ const SAMPLE_XML_2 = `<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http
 function dLoad() {
   let s = null;
   try { s = JSON.parse(localStorage.getItem(DK) || 'null'); } catch (_) { s = null; }
-  if (!s) { s = { produtos: SAMPLE_PRODUTOS, dePara: [], notas: [], seq: 1 }; dSave(s); demo.salvarXml(SAMPLE_XML, s); demo.salvarXml(SAMPLE_XML_2, s); }
+  if (!s) { s = { produtos: SAMPLE_PRODUTOS, dePara: [], notas: [], seq: 1, repetidos: [{ ean: '7890000000017', codigos: ['50101', '50347'], ficou: {}, status: 'aberto', nota_numero: '12345', fornecedor: 'FORNECEDOR EXEMPLO LTDA' }] }; dSave(s); demo.salvarXml(SAMPLE_XML, s); demo.salvarXml(SAMPLE_XML_2, s); }
   return s;
 }
 function dSave(s) { localStorage.setItem(DK, JSON.stringify(s)); }
 const prodDe = (s, cod) => s.produtos.find((p) => p.codigo_interno === cod) || null;
 const comProduto = (s, i) => Object.assign({}, i, { produto: i.codigo_interno ? prodDe(s, i.codigo_interno) : null });
+const ativosDoEan = (s, ean) => [...new Set([...s.produtos.filter((p) => p.ean_principal === ean).map((p) => p.codigo_interno), ...s.dePara.filter((d) => d.ean === ean).map((d) => d.codigo_interno)])].filter((c) => prodDe(s, c) && prodDe(s, c).ativo !== false);
+function casoRepetido(s, ean) { // one record per barcode; codes stay listed after being deactivated
+  let c = s.repetidos.find((x) => x.ean === ean);
+  if (!c) { c = { ean, codigos: [], ficou: {}, status: 'aberto' }; s.repetidos.push(c); }
+  c.codigos = [...new Set([...c.codigos, ...ativosDoEan(s, ean)])];
+  return c;
+}
 const delay = (v) => new Promise((ok) => setTimeout(() => ok(v), 60));
 
 const demo = {
@@ -163,7 +185,7 @@ const demo = {
     const id = 'demo-' + Date.now().toString(36) + '-' + s.seq;
     const itens = nf.itens.map((i) => {
       const dp = s.dePara.find((d) => d.cnpj_fornecedor === nf.cnpj_fornecedor && d.codigo_produto_fornecedor === i.codigo);
-      const de = i.ean && (s.dePara.find((d) => d.ean === i.ean) || s.produtos.find((p) => p.ean_principal === i.ean));
+      const iguais = i.ean ? ativosDoEan(s, i.ean) : [], de = iguais.length === 1 && prodDe(s, iguais[0]);
       return { id: s.seq++, nota_id: id, n_item: i.n_item, codigo_produto_fornecedor: i.codigo, ean: i.ean, descricao: i.descricao, ncm: i.ncm, unidade: i.unidade, cfop_xml: i.cfop, cst_xml: i.cst, qtd_xml: i.qtd, valor_unit: i.valor_unit, qtd_conferida: 0, codigo_interno: dp ? dp.codigo_interno : de ? de.codigo_interno : null, produto_novo: false, vinculo_origem: dp ? 'auto_de_para' : de ? 'auto_ean' : null };
     });
     s.notas.push({ id, chave_nfe: nf.chave_nfe, numero: nf.numero, serie: nf.serie, cnpj_fornecedor: nf.cnpj_fornecedor, fornecedor: nf.fornecedor, emitida_em: nf.emitida_em, volumes: nf.volumes, status: 'pendente', criado_em: new Date().toISOString(), itens });
@@ -236,6 +258,29 @@ const demo = {
     const s = dLoad(); s.notas.forEach((n) => n.itens.forEach((i) => { if (i.id === itemId) i.foto_url = url; }));
     dSave(s);
   },
+  async avisarRepetido(ean, notaId) { // -> 'avisado' | 'ja_visto' (office already decided) | null (not repeated)
+    const s = dLoad(); if (ativosDoEan(s, ean).length < 2) return delay(null);
+    const c = casoRepetido(s, ean); if (c.status !== 'aberto') return delay('ja_visto');
+    const n = s.notas.find((x) => x.id === notaId); if (n) Object.assign(c, { nota_numero: n.numero, fornecedor: n.fornecedor });
+    dSave(s); return delay('avisado');
+  },
+  async listarRepetidos() {
+    const s = dLoad(); // the copy below is never saved: listing must not create records
+    new Set(s.produtos.map((p) => p.ean_principal).filter(Boolean)).forEach((e) => { if (ativosDoEan(s, e).length > 1) casoRepetido(s, e); });
+    return delay(s.repetidos.filter((c) => c.status !== 'feito').map((c) => ({ ean: c.ean, status: c.status, diferentes: !!c.diferentes, nota_numero: c.nota_numero || null, fornecedor: c.fornecedor || null,
+      produtos: c.codigos.map((k) => Object.assign({ ativo: true }, prodDe(s, k), { ficou: c.ficou[k] || null })) })));
+  },
+  async inativarRepetido(ean, codigo, fica) {
+    const s = dLoad(), c = casoRepetido(s, ean), ativos = ativosDoEan(s, ean);
+    if (codigo === fica || !ativos.includes(codigo) || !ativos.includes(fica)) throw new Error('Esta lista mudou. Atualize e tente de novo.');
+    prodDe(s, codigo).ativo = false; c.ficou[codigo] = fica;
+    s.dePara.forEach((d) => { if (d.codigo_interno === codigo) d.codigo_interno = fica; });
+    s.notas.forEach((n) => { if (n.status !== 'lancada') n.itens.forEach((i) => { if (i.codigo_interno === codigo) i.codigo_interno = fica; }); });
+    if (ativosDoEan(s, ean).length < 2) c.status = 'highsoft';
+    dSave(s); return delay(null);
+  },
+  async repetidoDiferentes(ean) { const s = dLoad(); Object.assign(casoRepetido(s, ean), { diferentes: true, status: 'highsoft' }); dSave(s); return delay(null); },
+  async repetidoFeito(ean) { const s = dLoad(); casoRepetido(s, ean).status = 'feito'; dSave(s); return delay(null); },
   resetar() { localStorage.removeItem(DK); },
 };
 

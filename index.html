@@ -3,16 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#111111">
+<meta name="theme-color" content="#2b292a">
 <title>Conferência de Entrada · Talento</title>
 <link rel="manifest" href="manifest.json?v=1">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=26b">
+<link rel="stylesheet" href="padrao.css?v=1">
+<link rel="stylesheet" href="styles.css?v=39">
 </head>
 <body>
 <header class="top">
   <button type="button" id="voltar" class="btn-x" aria-label="Voltar para a fila" hidden>←</button>
+  <img class="marca" src="marca.png" alt="">
   <div class="top-txt"><h1 id="titulo">Conferência de Entrada</h1><span id="sub" class="sub"></span></div>
   <a id="portal" class="btn" href="../portal-talento/" hidden>← Portal</a>
 </header>
@@ -40,6 +42,6 @@ try{document.getElementById('portal').hidden=!localStorage.getItem('talento-port
 window.addEventListener('error',function(e){var m=document.getElementById('main');if(m)m.insertAdjacentHTML('afterbegin','<p class="erro-app">Erro no app: '+String(e.message||e).replace(/</g,'&lt;')+' (linha '+(e.lineno||'?')+'). Mande um print disso ao Joabe.</p>');});
 </script>
 <script src="config.js?v=1"></script>
-<script type="module" src="app.js?v=36"></script>
+<script type="module" src="app.js?v=39"></script>
 </body>
 </html>

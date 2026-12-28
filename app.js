@@ -1,5 +1,5 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=15';
+import { api, DEMO, statusItem } from './data.js?v=39';
 import { cstEntrada, chaveValida, lerChave, soDigitos, parseNFe } from './nfe.js?v=6';
 import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
@@ -53,11 +53,15 @@ async function rota() {
     S.nota = await tentar(() => api.carregarNota(decodeURIComponent(m[1])));
     if (!S.nota) { location.hash = ''; return; }
     guardarRecente(S.nota.id);
+  } else if (location.hash === '#repetidos' && S.escritorio) {
+    S.tela = 'repetidos'; S.nota = null; S.repetidos = null; render();
+    return carregarRepetidos();
   } else {
     S.tela = 'fila'; S.nota = null; S.notas = null; render();
     S.notas = (await tentar(() => api.listarNotas())) || [];
   }
   render(); carregarGrupos();
+  if (S.tela === 'fila' && S.escritorio) carregarRepetidos();
   if (S.tela === 'fila' && S.lerNotaDepois) { S.lerNotaDepois = false; abrirLeitor('nota'); }
 }
 async function recarregarNota() { if (S.nota) { const n = await tentar(() => api.carregarNota(S.nota.id)); if (n) { n.grupos = S.nota.grupos; S.nota = n; } render(); carregarGrupos(); } }
@@ -71,17 +75,24 @@ async function carregarGrupos() {
   if (S.nota === n) render();
 }
 
+// office only; the queue never waits for it. undefined = failed to load
+async function carregarRepetidos() {
+  S.repetidos = await tentar(() => api.listarRepetidos());
+  if (S.tela === 'fila' || S.tela === 'repetidos') render();
+}
+
 /* ---------- render ---------- */
 function render() {
   if (S.xml) { $('#titulo').textContent = 'Enviar XML da nota'; $('#sub').textContent = 'Só envio de notas'; $('#rodape').hidden = true; $('#voltar').hidden = true; $('#main').innerHTML = htmlEnviar(); return; }
-  $('#voltar').hidden = S.tela !== 'nota';
-  $('#titulo').textContent = S.tela === 'nota' && S.nota ? (S.nota.fornecedor || 'Nota') : 'Conferência de Entrada';
-  $('#sub').textContent = S.tela === 'nota' && S.nota ? 'NF ' + S.nota.numero + (S.nota.serie ? ' · série ' + S.nota.serie : '') + ' · ' + fdata(S.nota.emitida_em) : (S.escritorio ? 'Notas a receber' : 'Receber mercadoria');
+  $('#voltar').hidden = S.tela === 'fila';
+  $('#titulo').textContent = S.tela === 'nota' && S.nota ? (S.nota.fornecedor || 'Nota') : S.tela === 'repetidos' ? 'Códigos repetidos' : 'Conferência de Entrada';
+  $('#sub').textContent = S.tela === 'nota' && S.nota ? 'NF ' + S.nota.numero + (S.nota.serie ? ' · série ' + S.nota.serie : '') + ' · ' + fdata(S.nota.emitida_em) : S.tela === 'repetidos' ? 'Mesmo código de barras em mais de um produto' : (S.escritorio ? 'Notas a receber' : 'Receber mercadoria');
   $('#rodape').hidden = true;
   const main = $('#main');
   const anchor = S.preserveItemId && document.getElementById('item-' + S.preserveItemId);
   const oldTop = anchor ? anchor.getBoundingClientRect().top : null;
   if (S.tela === 'fila') main.innerHTML = htmlFila();
+  else if (S.tela === 'repetidos') main.innerHTML = htmlRepetidos();
   else if (!S.nota) main.innerHTML = '<p class="vazio">Carregando…</p>';
   else main.innerHTML = htmlCabecalhoNota() + (S.aba === 'deposito' ? htmlDeposito() : htmlEscritorio());
   if (oldTop !== null) { const next = document.getElementById('item-' + S.preserveItemId); if (next) window.scrollBy(0, next.getBoundingClientRect().top - oldTop); }
@@ -127,13 +138,69 @@ function htmlFila() {
     <label class="btn grande">📄 Abrir arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
     <label class="btn grande">📷 Notinha sem XML<input type="file" id="notinha" accept="image/*" capture="environment" hidden></label>
   </section>`;
-  const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar + BOTAO_RELATO;
+  const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar + botaoRepetidos() + BOTAO_RELATO;
   if (!S.notas) return topo + '<p class="vazio">Carregando…</p>';
   if (!S.notas.length) return topo + '<p class="vazio">Nenhuma nota pendente. Cole o XML assim que a nota aparecer no HighSoft.</p>';
   return topo + GRUPOS_FILA.map(([st, nome]) => {
     const ns = S.notas.filter((n) => n.status === st);
     return ns.length ? `<h2 class="secao">${nome} (${ns.length})</h2>` + ns.map(notaCard).join('') : '';
   }).join('');
+}
+
+/* ---------- repeated barcodes (office) ---------- */
+const repBipados = () => (S.repetidos || []).filter((c) => c.status === 'aberto' && c.nota_numero);
+const repHighsoft = () => (S.repetidos || []).filter((c) => c.status === 'highsoft');
+function botaoRepetidos() {
+  const n = repBipados().length + repHighsoft().length;
+  return `<button type="button" class="btn grande ${n ? 'aviso' : ''}" data-act="repetidos">Códigos repetidos${n ? ` (${n})` : ''}</button>`;
+}
+const btCodigo = (c) => `<button type="button" class="copiar" data-act="copiar" data-cod="${esc(c)}" aria-label="Copiar código ${esc(c)}">${esc(c)} <span aria-hidden="true">⧉</span></button>`;
+const repCab = (c) => `<p class="meta">Código de barras <b class="ean">${esc(c.ean)}</b>${c.nota_numero ? ` · bipado na NF ${esc(c.nota_numero)} · ${esc(c.fornecedor || '')}` : ''}</p>`;
+function htmlRepetido(c) {
+  const ativos = c.produtos.filter((p) => p.ativo);
+  return `<article class="repetido">${repCab(c)}
+    <div class="rep-prods">${ativos.map((p) => `<div class="rep-prod">${btCodigo(p.codigo_interno)}<b>${esc(p.descricao)}</b><small>${esc([p.marca, p.unidade].filter(Boolean).join(' · '))}</small><button type="button" class="btn perigo" data-act="rep-inativar" data-ean="${esc(c.ean)}" data-cod="${esc(p.codigo_interno)}">Inativar este</button></div>`).join('')}</div>
+    <button type="button" class="btn" data-act="rep-diferentes" data-ean="${esc(c.ean)}">São produtos diferentes</button>
+  </article>`;
+}
+function htmlRepHighsoft(c) {
+  const linha = (p, extra) => `<li>${btCodigo(p.codigo_interno)} ${esc(p.descricao)}${extra}</li>`;
+  const inat = c.produtos.filter((p) => !p.ativo), ativos = c.produtos.filter((p) => p.ativo);
+  return `<article class="repetido">${repCab(c)}
+    ${inat.length ? `<b>Inativar no HighSoft:</b><ul>${inat.map((p) => linha(p, ` <small>(ficou o ${esc(p.ficou)})</small>`)).join('')}</ul>` : ''}
+    ${c.diferentes ? `<b>Corrigir o código de barras no HighSoft:</b><ul>${ativos.map((p) => linha(p, '')).join('')}</ul>` : ''}
+    <button type="button" class="btn primario" data-act="rep-feito" data-ean="${esc(c.ean)}">✔ Já fiz no HighSoft</button>
+  </article>`;
+}
+function htmlRepetidos() {
+  if (S.repetidos === null) return '<p class="vazio">Carregando…</p>';
+  if (!S.repetidos) return '<p class="vazio">Não consegui carregar a lista.</p><button type="button" class="btn grande" data-act="rep-recarregar">Tentar de novo</button>';
+  const bip = repBipados(), hs = repHighsoft(), cad = S.repetidos.filter((c) => c.status === 'aberto' && !c.nota_numero);
+  return `<h2 class="secao">Para decidir (${bip.length})</h2>${bip.map(htmlRepetido).join('') || '<p class="vazio">Nenhum código repetido vindo do depósito.</p>'}
+    ${hs.length ? `<h2 class="secao">Falta fazer no HighSoft (${hs.length})</h2>${hs.map(htmlRepHighsoft).join('')}` : ''}
+    ${cad.length ? `<details class="rep-cad" ${S.repCadAberto ? 'open' : ''}><summary>Outros repetidos no cadastro (${cad.length})</summary>${cad.map(htmlRepetido).join('')}</details>` : ''}`;
+}
+function sheetInativar(ean, cod) {
+  const c = S.repetidos.find((x) => x.ean === ean), p = c.produtos.find((x) => x.codigo_interno === cod);
+  S.sheet = { modo: 'inativar' };
+  abrirSheet(`<div class="sheet-cab"><h2>Inativar o ${esc(cod)}?</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
+    <div class="item-ref"><b>${esc(cod)}</b> ${esc(p.descricao)}</div>
+    <p>O app para de usar este código, e os vínculos dele passam para o produto que ficar. No HighSoft, você inativa depois.</p>
+    <p><b>Qual fica no lugar dele?</b></p>
+    ${c.produtos.filter((x) => x.ativo && x.codigo_interno !== cod).map((x) => `<button type="button" class="btn grande rep-fica" data-act="rep-fica" data-ean="${esc(ean)}" data-cod="${esc(cod)}" data-fica="${esc(x.codigo_interno)}">Fica o ${esc(x.codigo_interno)} · ${esc(x.descricao)}</button>`).join('')}
+    <div class="sheet-rodape"><button type="button" class="btn" data-act="fechar">Cancelar</button></div>`);
+}
+async function mudarRepetido(b, fn, msg) {
+  S.repCadAberto = !!$('.rep-cad')?.open;
+  b.disabled = true;
+  const ok = await tentar(async () => { await fn(); return true; });
+  if (!ok) { b.disabled = false; return; }
+  fecharSheet(); toast(msg); await carregarRepetidos();
+}
+// Depot scan: tells the office. The text only says "avisei" after the server confirmed.
+async function avisarRepetido(code) {
+  const r = await api.avisarRepetido(code, S.nota.id).catch((e) => { console.error(e); return 'erro'; });
+  return r === 'avisado' ? ' Avisei o escritório.' : r === 'ja_visto' ? ' O escritório já sabe.' : r === 'erro' ? ' Não consegui avisar o escritório.' : '';
 }
 
 function contagem(itens) {
@@ -269,7 +336,7 @@ function htmlEscritorio() {
 
 /* ---------- login ---------- */
 const MK = 'conf-ultimo-metodo'; // 'apple' | 'google' | 'email'
-const ARTE_LOGIN = `<svg viewBox="0 0 240 150" aria-hidden="true" class="entrada-arte"><rect x="20" y="64" width="120" height="70" rx="6" fill="#ffd400" stroke="#111" stroke-width="4"/><path d="M20 64l60-34 60 34" fill="none" stroke="#111" stroke-width="4" stroke-linejoin="round"/><rect x="62" y="96" width="36" height="38" fill="#fff" stroke="#111" stroke-width="4"/><rect x="150" y="88" width="64" height="46" rx="4" fill="#fff" stroke="#111" stroke-width="4"/><path d="M162 112l10 10 22-22" fill="none" stroke="#0a7d2c" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 134h220" stroke="#111" stroke-width="4" stroke-linecap="round"/></svg>`;
+const ARTE_LOGIN = `<svg viewBox="0 0 240 150" aria-hidden="true" class="entrada-arte"><rect x="20" y="64" width="120" height="70" rx="6" fill="#c62828" stroke="#2b292a" stroke-width="4"/><path d="M20 64l60-34 60 34" fill="none" stroke="#2b292a" stroke-width="4" stroke-linejoin="round"/><rect x="62" y="96" width="36" height="38" fill="#fff" stroke="#2b292a" stroke-width="4"/><rect x="150" y="88" width="64" height="46" rx="4" fill="#fff" stroke="#2b292a" stroke-width="4"/><path d="M162 112l10 10 22-22" fill="none" stroke="#126b3c" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 134h220" stroke="#2b292a" stroke-width="4" stroke-linecap="round"/></svg>`;
 const ICONE_LOGIN = { apple: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>', google: 'G', email: '✉' };
 function telaLogin(modo) {
   $('#voltar').hidden = true; $('#rodape').hidden = true;
@@ -600,7 +667,7 @@ async function conferirCodigoItem(code, origem) {
     if (r === undefined) return;
     const exact = r.filter((p) => p.via === 'ean' || p.via === 'de_para' || (origem === 'manual' && p.via === 'codigo_interno'));
     const codes = [...new Set(exact.map((p) => p.codigo_interno))];
-    if (codes.length > 1) { feedback(false); msgLeitor('Código ligado a mais de um produto. Confira manualmente.', 'erro'); return; }
+    if (codes.length > 1) { feedback(false); msgLeitor('Código ligado a mais de um produto. Confira manualmente.' + await avisarRepetido(code), 'erro'); return; }
     if (!codes.length) { feedback(false); msgLeitor('Este produto não consta na loja. Item não contado.', 'erro'); if (!item.codigo_interno) { pararLeitor(); sheetVincular({ itemId: item.id, ean: code }); toast('Este produto não consta na loja. Vincule ou marque como produto novo.', 'erro'); } return; }
     if (item.codigo_interno && item.codigo_interno !== codes[0]) { feedback(false); msgLeitor('Código pertence a outro produto da loja: ' + codes[0] + '. Item ' + item.n_item + ' não contado.', 'erro'); return; }
     if (item.ean && item.ean !== code && item.codigo_interno !== codes[0]) { feedback(false); msgLeitor('Código diferente do item da nota. Item não contado.', 'erro'); return; }
@@ -620,7 +687,7 @@ async function aoLer(code, origem = 'scanner') {
   const porEan = (c) => itens.filter((i) => i.ean === c || (i.produto && i.produto.ean_principal === c));
   let cand = origem === 'manual' ? [] : porEan(code);
   if (new Set(cand.map((i) => i.codigo_interno || 'item:' + i.id)).size > 1) {
-    feedback(false); msgLeitor('Código encontrado em mais de um item da nota. Escolha o item manualmente.', 'erro');
+    feedback(false); msgLeitor('Código encontrado em mais de um item da nota. Escolha o item manualmente.' + await avisarRepetido(code), 'erro');
     return;
   }
   let produto = null;
@@ -633,7 +700,7 @@ async function aoLer(code, origem = 'scanner') {
     const barras = exatos.filter((p) => p.via === 'ean' || p.via === 'de_para');
     const matches = origem === 'manual' && internos.length ? internos : barras.length ? barras : internos;
     if (new Set(matches.map((p) => p.codigo_interno)).size > 1) {
-      feedback(false); msgLeitor('Código de barras ligado a mais de um produto. Selecione o item manualmente.', 'erro');
+      feedback(false); msgLeitor('Código de barras ligado a mais de um produto. Selecione o item manualmente.' + await avisarRepetido(code), 'erro');
       return;
     }
     if (!matches.length && r.length) {
@@ -661,6 +728,7 @@ async function aoLer(code, origem = 'scanner') {
     feedback(true); await mudarQtd(item.id, 1);
     msgLeitor('Item ' + item.n_item + ' contado. Falta vincular ao código da loja.', 'aviso');
     sheetVincular({ itemId: item.id, ean: code });
+    if (origem !== 'manual') { const aviso = await avisarRepetido(code); if (aviso) toast('Código de barras em mais de um produto da loja.' + aviso, 'erro'); }
     return;
   }
   feedback(true);
@@ -673,7 +741,7 @@ async function aoLer(code, origem = 'scanner') {
   if (origem !== 'manual' && !produto) {
     const r = await api.buscar(code).catch(() => []);
     if (r.some((p) => (p.via === 'ean' || p.via === 'de_para') && p.codigo_interno !== item.codigo_interno)) {
-      msgLeitor(msg + ' — código também é de outro produto, confira!', st.qtd === 'sobra' ? 'erro' : 'aviso');
+      msgLeitor(msg + ' — código também é de outro produto, confira!' + await avisarRepetido(code), st.qtd === 'sobra' ? 'erro' : 'aviso');
     }
   }
 }
@@ -722,6 +790,12 @@ document.addEventListener('click', async (ev) => {
   else if (a === 'grupo') sheetGrupo(id);
   else if (a === 'copiar-todos') { const c = S.nota.itens.map((i) => i.codigo_interno || '').join('\n'); copiar(c); }
   else if (a === 'recarregar') recarregarNota();
+  else if (a === 'repetidos') location.hash = '#repetidos';
+  else if (a === 'rep-recarregar') { S.repetidos = null; render(); carregarRepetidos(); }
+  else if (a === 'rep-inativar') sheetInativar(b.dataset.ean, b.dataset.cod);
+  else if (a === 'rep-fica') mudarRepetido(b, () => api.inativarRepetido(b.dataset.ean, b.dataset.cod, b.dataset.fica), 'O app agora usa o ' + b.dataset.fica + '. Falta inativar o ' + b.dataset.cod + ' no HighSoft.');
+  else if (a === 'rep-diferentes') mudarRepetido(b, () => api.repetidoDiferentes(b.dataset.ean), 'Anotado. Falta corrigir o código de barras no HighSoft.');
+  else if (a === 'rep-feito') mudarRepetido(b, () => api.repetidoFeito(b.dataset.ean), 'Pronto, saiu da lista.');
   else if (a === 'terminar') {
     const c = contagem(S.nota.itens);
     const aviso = c.conf < c.total ? `Atenção: ${c.total - c.conf} item(ns) não batem com a nota.\n\n` : '';
