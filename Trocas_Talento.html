@@ -53,6 +53,9 @@ const options=(values,selected)=>values.map(value=>'<option '+(value===selected?
 actor.innerHTML=options(people)
 const today=()=>new Date().toLocaleDateString('sv-SE')
 const dateLabel=date=>date.split('-').reverse().join('/')
+// noDate: no follow-up date agreed yet. due then only holds the registration day, because save_claim requires a date.
+const dueLabel=row=>row.noDate?'Data a combinar':dateLabel(row.due)
+const dueBy=row=>!closed(row)&&!row.noDate
 const closed=item=>['Concluído','Encerrado sem solução'].includes(item.state)
 const manager=()=>profile?.role==='admin'
 const lead=()=>manager()||profile?.role==='manager'
@@ -174,20 +177,24 @@ function queue(){
  renderList()
 }
 function renderList(){
- const groups=[()=>true,row=>!closed(row),row=>!closed(row)&&row.due<today(),row=>!closed(row)&&row.due===today()]
+ const groups=[()=>true,row=>!closed(row),row=>dueBy(row)&&row.due<today(),row=>dueBy(row)&&row.due===today()]
  const rows=visible()
  document.querySelector('.stats').innerHTML=['Todos','Pendentes','Atrasados','Para hoje'].map((label,i)=>`<button class="${filter===i?'active':''}" onclick="filter=${i};stage='';queue()"><b>${rows.filter(groups[i]).length}</b>${label}</button>`).join('')
  const result=rows.filter(groups[filter]).filter(row=>(!stage||row.state===stage)&&[row.id,row.name,row.code,row.invoice,row.supplier,row.owner].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
- result.sort((a,b)=>Number(closed(a))-Number(closed(b))||a.due.localeCompare(b.due)||b.id-a.id)
+ result.sort((a,b)=>Number(closed(a))-Number(closed(b))||Number(!!b.noDate)-Number(!!a.noDate)||a.due.localeCompare(b.due)||b.id-a.id)
  document.querySelector('#list').innerHTML=result.map(row=>`<button class="ticket" onclick="detail(${row.id})"><div><small>#${row.id} · ${escapeText(row.place)} · NF ${escapeText(row.invoice||'a identificar')}</small>
  <b>${escapeText(row.name)}</b>${escapeText(row.reason)} · ${escapeText(row.qty)} ${escapeText(row.unit)} · ${escapeText(row.supplier||'Fornecedor a confirmar')}</div>
- <span class="badge ${closed(row)?'good':'wait'}">${escapeText(row.state)}</span><div>${closed(row)?'Encerrado':`<span class="badge ${row.due<today()?'bad':''}">${escapeText(row.owner)} · ${escapeText(dateLabel(row.due))}</span><br>${escapeText(row.next)}`}</div></button>`).join('')||'<div class="box">'+(rows.length?'Nenhum caso neste filtro.':'Nenhuma ocorrência neste perfil. Use <b>Nova ocorrência</b> para registrar uma avaria ou falta.')+'</div>'
+ <span class="badge ${closed(row)?'good':'wait'}">${escapeText(row.state)}</span><div>${closed(row)?'Encerrado':`<span class="badge ${dueBy(row)&&row.due<today()?'bad':''}">${escapeText(row.owner)} · ${escapeText(dueLabel(row))}</span><br>${escapeText(row.next)}`}</div></button>`).join('')||'<div class="box">'+(rows.length?'Nenhum caso neste filtro.':'Nenhuma ocorrência neste perfil. Use <b>Nova ocorrência</b> para registrar uma avaria ou falta.')+'</div>'
 }
 const back='<button type="button" onclick="queue()">← Fila</button>'
+const firstStep='Conferir a origem e falar com o fornecedor',followUp='Cobrar o fornecedor'
+function ownerField(row){
+ return `<label>Responsável<select name="owner">${options(['Maicon','Joabe','Inês'],row.owner)}</select></label>`
+}
 function schedule(row){
- return `<label>Responsável<select name="owner">${options(['Maicon','Joabe','Inês'],row.owner)}</select></label>
- <label>Cobrar de novo em<input name="due" type="date" required value="${escapeText(row.due||today())}"></label>
- <label class="full">Próxima ação<input name="next" required pattern=".*\\S.*" value="${escapeText(row.next||'Conferir a origem e falar com o fornecedor')}"></label>`
+ return `${ownerField(row)}
+ <label>Cobrar de novo em<input name="due" type="date" ${row.noDate?'':'required'} value="${row.noDate?'':escapeText(row.due)}">${row.noDate?'<small>Preencha quando combinar a data com o representante.</small>':''}</label>
+ <label class="full">Próxima ação<input name="next" required pattern=".*\\S.*" value="${escapeText(row.next)}"></label>`
 }
 function supplierFields(row){
  return `<label>Fornecedor<input name="supplier" value="${escapeText(row.supplier)}"></label>
@@ -359,6 +366,7 @@ function connectSearch(form){
  }
  box.addEventListener('input',()=>{clear();timer=setTimeout(search,330)})
  box.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();search()}})
+ form.querySelector('#barcodeButton').onclick=()=>photo.click()
  photo.addEventListener('change',async()=>{
   const file=photo.files[0]
   if(!file)return
@@ -420,7 +428,8 @@ function createCase(seed={}){
  <section class="box grid"><label>Origem<select name="place">${options(['Depósito','Pátio','Prateleira'],seed.place||(['Ademir','Anderson'].includes(actor.value.split(' ')[0])?'Pátio':'Depósito'))}</select></label>
  <label>Registrado por<select name="reporter" required></select></label><label>Código interno<input name="code" value="${escapeText(seed.code)}"></label>
  <label class="full">Buscar produto<input type="search" id="productSearch" maxlength="80" autocomplete="off" placeholder="Nome, código ou código de barras"></label>
- <label class="full">Ler código de barras (tire uma foto)<input type="file" id="barcodePhoto" accept="image/*" capture="environment"></label>
+ <div class="full" role="group" aria-label="Ler código de barras"><b>Ler código de barras</b>
+ <div class="bar"><button type="button" id="barcodeButton">Tirar foto</button></div><input type="file" id="barcodePhoto" accept="image/*" capture="environment" hidden></div>
  <div class="full"><small id="searchInfo" role="status"></small><div class="bar" id="found"></div></div>
  <div class="full"><div id="lookupInfo" role="status"></div><div class="bar" id="choices"></div></div>
  <label class="full">Produto<input name="name" required value="${escapeText(seed.name)}"></label>
@@ -431,10 +440,10 @@ function createCase(seed={}){
  <label class="full">Observação<textarea name="note" placeholder="Descreva o problema e indique se faltar algum comprovante"></textarea></label>
  ${supplierFields(seed)}
  ${photoField('Foto do produto','Produto')}
- ${photoField('Foto da notinha','Notinha')}
+ ${photoField('Foto da nota assinada','Notinha')}
  <label>Assinatura do motorista<select name="signature">${options(['Pendente','Assinada','Não se aplica'])}</select></label>
  <label>Solução solicitada<input name="solution" required value="Reposição"></label>
- ${schedule({})}</section><button class="primary">Registrar ocorrência</button></form>`)
+ ${ownerField({})}</section><button class="primary">Registrar ocorrência</button></form>`)
  const form=document.getElementById('newCase')
  const updateReporter=()=>{
   form.elements.reporter.innerHTML='<option value="">Selecione</option>'+options(form.elements.place.value==='Pátio'?['Ademir','Anderson']:['Maicon','Cainan'],actor.value.split(' ')[0])
@@ -451,7 +460,7 @@ function createCase(seed={}){
   if(values.place!=='Prateleira'&&!values.invoice.trim())throw Error('Informe o número da notinha.')
   if(values.place==='Prateleira'&&!values.code.trim())throw Error('Informe o código interno.')
   const photos=['Produto','Notinha'].flatMap(kind=>chosen.filter(photo=>photo.kind===kind))
-  const item={...values,qty:Number(values.qty),requestId,author:profile.name,history:[],photos,resolved:0,state:values.supplier.trim()?stages[1]:stages[0],source:seed.source}
+  const item={...values,next:firstStep,due:today(),noDate:true,qty:Number(values.qty),requestId,author:profile.name,history:[],photos,resolved:0,state:values.supplier.trim()?stages[1]:stages[0],source:seed.source}
   await save(item,'Ocorrência registrada por '+item.reporter+' · '+item.place+' · '+item.reason+' · '+item.signature)
   filter=0;query='';stage=''
   detail(item.id)
@@ -485,7 +494,7 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
  <p>NF ${text(row.invoice||'a identificar')} · ${text(row.supplier||'Fornecedor a confirmar')}</p>
  <p>Pedido · ${text(row.solution)} · Quantidade resolvida ${text(row.resolved)} de ${text(row.qty)}</p>
  <p class="badge ${row.signature==='Pendente'?'bad':''}">Assinatura · ${text(row.signature)}</p>
- ${pending?'<p>'+text(row.owner)+' · '+text(dateLabel(row.due))+' · '+text(row.next)+'</p>':''}
+ ${pending?'<p>'+text(row.owner)+' · '+text(dueLabel(row))+' · '+text(row.next)+'</p>':''}
  </section>
  <section class="box"><h2>Fotos e documentos</h2><div class="bar">${row.photos.map((p,i)=>`<div><a href="${urls[i]}" target="_blank" rel="noopener"><img src="${urls[i]}" alt="${text(p.kind)}"></a><label><span><input type="checkbox" class="pick" value="${i}"> ${text(p.kind)}</span></label></div>`).join('')||'Sem anexos'}</div></section>
  ${lead()&&pending&&row.supplier.trim()?`<section class="box"><h2>Mensagem ao representante</h2><p>${text(row.contact||'Contato a confirmar')}</p>
@@ -538,6 +547,11 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
   if(action===changeSupplier)connectContact(form)
  }
  if(form.elements.supplier)connectContact(form)
+ // The automatic registration text no longer applies once a date is agreed; typed text is never touched.
+ if(row.noDate)form.elements.due.onchange=()=>{
+  const {due,next}=form.elements,[from,to]=due.value?[firstStep,followUp]:[followUp,firstStep]
+  if(next.value===from)next.value=to
+ }
  bindForm('update',async values=>{
   const action=values.action
   const item=structuredClone(row)
@@ -584,9 +598,10 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
   item.signature=values.signature
   if(!closed(item)){
    if(!values.next.trim())throw Error('Informe a próxima ação.')
-   Object.assign(item,{owner:values.owner,next:values.next,due:values.due})
+   Object.assign(item,{owner:values.owner,next:values.next})
+   if(values.due){item.due=values.due;delete item.noDate}
   }
-  const log=[action,values.amount,values.shipment,values.supplier,proof,'Assinatura · '+item.signature,closed(item)?'':item.owner+' · '+dateLabel(item.due)+' · '+item.next]
+  const log=[action,values.amount,values.shipment,values.supplier,proof,'Assinatura · '+item.signature,closed(item)?'':item.owner+' · '+dueLabel(item)+' · '+item.next]
   await save(item,log.filter(Boolean).join(' — '))
   detail(id)
   notify('Atualização registrada.')
