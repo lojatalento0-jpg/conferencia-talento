@@ -88,6 +88,9 @@ const remote = {
     await rest('/rest/v1/notas_recebimento_itens?id=eq.' + encodeURIComponent(item), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ foto_path: path, atualizado_em: new Date().toISOString() }) });
   },
   salvarXml: (xml) => rpc('salvar_nota_xml', { nota: parseNFe(xml) }),
+  // XMLs downloaded by HighSoft: migration conferencia_xml_chegando
+  listarChegando: () => rpc('listar_xml_chegando', {}),
+  async abrirChegando(chave) { const xml = await rpc('xml_chegando', { p_chave: chave }); return xml ? remote.salvarXml(xml) : null; },
   buscar: (q) => rpc('buscar_produto_conferencia', { q, limite: 30 }),
   lerNotinha: (imagem) => rest('/functions/v1/ler-notinha', { method: 'POST', body: JSON.stringify({ imagem, tipo: 'image/jpeg' }) }),
   salvarNotinha: (nota) => rpc('salvar_nota_papel', { nota }),
@@ -145,6 +148,9 @@ const SAMPLE_XML_2 = `<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http
 <det nItem="1"><prod><cProd>CP2-50</cProd><cEAN>7896097800017</cEAN><xProd>CIMENTO CP II 50KG</xProd><NCM>25232910</NCM><uCom>SC</uCom><qCom>40.0000</qCom><vUnCom>36.00</vUnCom></prod></det>
 <det nItem="2"><prod><cProd>COLA175</cProd><cEAN>7891960700011</cEAN><xProd>ADESIVO PVC 175G</xProd><NCM>35069190</NCM><uCom>UN</uCom><qCom>12.0000</qCom><vUnCom>9.80</vUnCom></prod></det>
 </infNFe></NFe></nfeProc>`;
+
+const DEMO_CHEGANDO = [['42261233444555000166550010000004561000045604', '33444555000166', 'TINTAS EXEMPLO LTDA', '456'], ['42261244555666000177550010000009991000099903', '44555666000177', 'FERRO E ACO MODELO SA', '999']].map(([chave, cnpj, nome, num]) =>
+  SAMPLE_XML_2.replace(/NFe\d{44}/, 'NFe' + chave).replace('<nNF>778<', `<nNF>${num}<`).replace('11222333000181', cnpj).replace('FERRAGENS MODELO LTDA', nome));
 
 function dLoad() {
   let s = null;
@@ -204,6 +210,8 @@ const demo = {
     s.notas.push({ id, chave_nfe: nf.chave_nfe, numero: nf.numero, serie: nf.serie, cnpj_fornecedor: nf.cnpj_fornecedor, fornecedor: nf.fornecedor, emitida_em: nf.emitida_em, volumes: nf.volumes, status: 'pendente', criado_em: new Date().toISOString(), itens });
     dSave(s); return id;
   },
+  async listarChegando() { const s = dLoad(); return delay(DEMO_CHEGANDO.map((xml) => { const { itens, ...n } = parseNFe(xml); return Object.assign(n, { criado_em: n.emitida_em }); }).filter((n) => !s.notas.some((x) => x.chave_nfe === n.chave_nfe))); },
+  async abrirChegando(chave) { const xml = DEMO_CHEGANDO.find((x) => x.includes('NFe' + chave)); return xml ? demo.salvarXml(xml) : null; },
   async lerNotinha() { // demo: fixed example reading; the paper total is 5.00 above the item sum so the warning shows
     const it = (qtd, codigo, descricao, preco) => ({ qtd, codigo_fornecedor: codigo, descricao, unidade: 'UN', preco_unit: preco, total: qtd * preco });
     return delay({ fornecedor: 'FORNECEDOR EXEMPLO LTDA', cnpj_fornecedor: '00000000000100', numero: '1001', data: '2026-12-10', total: 205.3, soma_conferida: false,

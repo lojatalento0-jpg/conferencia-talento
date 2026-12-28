@@ -1,5 +1,5 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, statusItem } from './data.js?v=39b';
+import { api, DEMO, norm, statusItem } from './data.js?v=40';
 import { cstEntrada, chaveValida, lerChave, soDigitos, parseNFe } from './nfe.js?v=6';
 import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
@@ -61,7 +61,7 @@ async function rota() {
     S.notas = (await tentar(() => api.listarNotas())) || [];
   }
   render(); carregarGrupos();
-  if (S.tela === 'fila' && S.escritorio) carregarRepetidos();
+  if (S.tela === 'fila' && S.escritorio) { carregarRepetidos(); carregarChegando(); }
   if (S.tela === 'fila' && S.lerNotaDepois) { S.lerNotaDepois = false; abrirLeitor('nota'); }
 }
 async function recarregarNota() { if (S.nota) { const n = await tentar(() => api.carregarNota(S.nota.id)); if (n) { n.grupos = S.nota.grupos; S.nota = n; } render(); carregarGrupos(); } }
@@ -79,6 +79,12 @@ async function carregarGrupos() {
 async function carregarRepetidos() {
   S.repetidos = await tentar(() => api.listarRepetidos());
   if (S.tela === 'fila' || S.tela === 'repetidos') render();
+}
+
+// XMLs HighSoft already downloaded, not opened yet (robo_xml_highsoft)
+async function carregarChegando() {
+  S.chegando = await tentar(() => api.listarChegando());
+  if (S.tela === 'fila') render();
 }
 
 /* ---------- render ---------- */
@@ -138,13 +144,24 @@ function htmlFila() {
     <label class="btn grande">📄 Abrir arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
     <label class="btn grande">📷 Notinha sem XML<input type="file" id="notinha" accept="image/*" capture="environment" hidden></label>
   </section>`;
-  const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar + botaoRepetidos() + BOTAO_RELATO;
+  const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar + htmlChegando() + botaoRepetidos() + BOTAO_RELATO;
   if (!S.notas) return topo + '<p class="vazio">Carregando…</p>';
   if (!S.notas.length) return topo + '<p class="vazio">Nenhuma nota pendente. Cole o XML assim que a nota aparecer no HighSoft.</p>';
   return topo + GRUPOS_FILA.map(([st, nome]) => {
     const ns = S.notas.filter((n) => n.status === st);
     return ns.length ? `<h2 class="secao">${nome} (${ns.length})</h2>` + ns.map(notaCard).join('') : '';
   }).join('');
+}
+
+function htmlChegando() {
+  const ns = S.chegando;
+  if (!ns || !ns.length) return '';
+  const ultima = ns.reduce((m, n) => (n.criado_em > m ? n.criado_em : m), '');
+  return `<details class="rep-cad chegando"><summary>Chegando pelo HighSoft (${ns.length})</summary>
+    <p class="meta">Notas que o HighSoft já baixou. Toque em uma para trazer para a conferência. Última recebida: ${esc(new Date(ultima).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }))}.</p>
+    <label>Procurar<input id="chegando-q" autocomplete="off" placeholder="Fornecedor ou número da nota"></label>
+    ${ns.map((n) => `<button type="button" class="nota-card" data-act="abrir-chegando" data-chave="${esc(n.chave_nfe)}" data-busca="${esc(norm([n.fornecedor, n.numero, n.cnpj_fornecedor].join(' ')))}"><span class="nc-forn">${esc(n.fornecedor || n.cnpj_fornecedor)}</span><span class="nc-nf">NF ${esc(n.numero)} · ${esc(fdata(n.emitida_em))}</span></button>`).join('')}
+  </details>`;
 }
 
 /* ---------- repeated barcodes (office) ---------- */
@@ -580,8 +597,8 @@ async function abrirPorChave(code) {
   if (c === S.ultimaChave && agora - S.ultimaChaveEm < 5000) return; // camera keeps seeing the same code: answer once
   S.ultimaChave = c; S.ultimaChaveEm = agora;
   if (c.length && c.length < 8) { // too short for a product barcode: invoice number, or the last 4 digits of the key
-    const r = ((await tentar(() => api.listarNotas())) || []).filter((n) => semZeros(n.numero) === semZeros(c) || (c.length === 4 && fimChave(n, c)));
-    if (r.length === 1) { feedback(true); pararLeitor(); location.hash = '#nota=' + encodeURIComponent(r[0].id); return; }
+    const r = ((await tentar(notasParaAbrir)) || []).filter((n) => semZeros(n.numero) === semZeros(c) || (c.length === 4 && fimChave(n, c)));
+    if (r.length === 1) return abrirAchada(r[0]);
     return sheetDigitarNota(c, r.length ? 'Mais de uma nota combina. Preencha os dois campos.' : 'Nenhuma nota com esse dado. Confira.');
   }
   if (c.length !== 44) {
@@ -591,7 +608,12 @@ async function abrirPorChave(code) {
   if (!chaveValida(c)) { feedback(false); return msgLeitor('Leitura falhou. Leia o código da nota de novo.', 'erro'); }
   const k = lerChave(c);
   buscandoChave = true; msgLeitor('Procurando a NF ' + k.numero + '…');
-  const n = await tentar(() => api.notaPorChave(c));
+  const n = await tentar(async () => {
+    const achada = await api.notaPorChave(c);
+    if (achada) return achada;
+    const id = await api.abrirChegando(c); // not opened yet, but HighSoft already downloaded it
+    return id ? { id, numero: k.numero } : null;
+  });
   buscandoChave = false;
   if (n === undefined) return;
   if (!n) { feedback(false); return msgLeitor('A NF ' + k.numero + ' ainda não foi colocada no app. Chame o escritório.', 'erro'); }
@@ -603,6 +625,14 @@ async function abrirPorChave(code) {
 
 // Fallback when the barcode won't read: the invoice number OR the last 4 digits of the access key (printed on the DANFE) is enough.
 // If what was typed fits more than one note, the other field is asked so the wrong note can't open.
+const notasParaAbrir = async () => { const [a, b] = await Promise.all([api.listarNotas(), api.listarChegando()]); return [...a, ...b]; };
+async function abrirAchada(n) { // a waiting XML has no id until it is opened
+  const id = n.id || await tentar(() => api.abrirChegando(n.chave_nfe));
+  if (!id) return;
+  feedback(true); pararLeitor(); fecharSheet();
+  toast('Aberta: NF ' + n.numero + ' · ' + (n.fornecedor || ''));
+  location.hash = '#nota=' + encodeURIComponent(id);
+}
 const semZeros = (v) => soDigitos(v).replace(/^0+/, '');
 const fimChave = (n, u) => String(n.chave_nfe || '').endsWith(u);
 function sheetDigitarNota(num = '', aviso = '') {
@@ -618,10 +648,10 @@ function sheetDigitarNota(num = '', aviso = '') {
 async function abrirDigitada() {
   const num = semZeros($('#nf-num').value), ult4 = soDigitos($('#nf-ult4').value);
   if (!num && ult4.length !== 4) return toast('Digite o número da nota ou os 4 últimos números da chave.', 'erro');
-  const notas = await tentar(() => api.listarNotas());
+  const notas = await tentar(notasParaAbrir);
   if (!notas) return;
   const r = notas.filter((x) => (!num || semZeros(x.numero) === num) && (ult4.length !== 4 || fimChave(x, ult4)));
-  if (r.length === 1) { feedback(true); pararLeitor(); fecharSheet(); location.hash = '#nota=' + encodeURIComponent(r[0].id); return; }
+  if (r.length === 1) return abrirAchada(r[0]);
   feedback(false);
   if (r.length) return sheetDigitarNota(num, 'Mais de uma nota combina. Preencha os dois campos.');
   toast('Nenhuma nota no app com esse dado. Confira ou chame o escritório.', 'erro');
@@ -778,6 +808,7 @@ document.addEventListener('click', async (ev) => {
   else if (a === 'login-apple' || a === 'login-google') toast('Este login chega em breve. Use "Continuar com e-mail".');
   else if (a === 'report-open') openReport();
   else if (a === 'abrir') location.hash = '#nota=' + encodeURIComponent(b.dataset.id);
+  else if (a === 'abrir-chegando') { b.disabled = true; await abrirAchada(S.chegando.find((n) => n.chave_nfe === b.dataset.chave)); b.disabled = false; }
   else if (a === 'colar') { if (S.escritorio || S.xml) sheetColar(); }
   else if (a === 'salvar-xml') { if (!S.escritorio && !S.xml) return; const x = $('#xml-txt').value; if (!x.trim()) return toast('Cole o XML primeiro.', 'erro'); salvarXml(x); }
   else if (a === 'fechar') fecharSheet();
@@ -820,7 +851,10 @@ document.addEventListener('click', async (ev) => {
   else if (a === 'reset-demo') { if (confirm('Apagar os dados de demonstração e recomeçar?')) { api.resetar(); location.hash = ''; rota(); } }
   else if (a === 'sair' || a === 'esqueci-pin') sairDoCelular();
 });
-document.addEventListener('input', (ev) => { if (ev.target.id === 'busca-q') buscarDebounced(ev.target.value); });
+document.addEventListener('input', (ev) => {
+  if (ev.target.id === 'busca-q') buscarDebounced(ev.target.value);
+  if (ev.target.id === 'chegando-q') { const q = norm(ev.target.value.trim()); document.querySelectorAll('[data-busca]').forEach((el) => { el.hidden = !el.dataset.busca.includes(q); }); }
+});
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter' && ev.target.id === 'leitor-manual') { ev.preventDefault(); $('[data-act="manual"]').click(); }
   if (ev.key === 'Enter' && (ev.target.id === 'nf-num' || ev.target.id === 'nf-ult4')) { ev.preventDefault(); abrirDigitada(); }

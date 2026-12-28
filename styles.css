@@ -279,3 +279,8 @@ body { padding-bottom: 16px; }
 .rep-fica { margin-bottom: 8px; padding: 8px 12px; }
 .rep-cad summary { min-height: var(--toque); display: list-item; padding: 14px 0; font-weight: 800; font-size: 18px; cursor: pointer; }
 .btn[data-act="repetidos"] { margin-bottom: 10px; }
+
+.nota-card[hidden] { display: none; }
+.chegando { margin: 0 0 14px; }
+.chegando label { display: block; margin: 10px 0 14px; font-weight: 700; }
+.chegando input { display: block; width: 100%; min-height: var(--toque); margin-top: 4px; padding: 10px 12px; font: inherit; font-weight: 400; border: 1px solid var(--borda); border-radius: var(--raio); background: #fff; }
