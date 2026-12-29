@@ -59,7 +59,8 @@ const dueBy=row=>!closed(row)&&!row.noDate
 const closed=item=>['Concluído','Encerrado sem solução'].includes(item.state)
 const manager=()=>profile?.role==='admin'
 const lead=()=>manager()||profile?.role==='manager'
-let records=[],filter=0,query='',stage='',timer
+// screenRun: counts screens, so a late answer never replaces what the person opened after it. readRun: same for the list.
+let records=[],filter=0,query='',stage='',timer,screenRun=0,readRun=0
 function notify(message){
  const notice=document.querySelector('#notice')
  notice.textContent=message
@@ -68,6 +69,7 @@ function notify(message){
  timer=setTimeout(()=>notice.hidden=true,4800)
 }
 function page(content){
+ screenRun++
  screenRoot.innerHTML=content+'<footer>Talento · Registros compartilhados com acesso pelo login</footer>'
  window.scrollTo(0,0)
 }
@@ -90,9 +92,11 @@ async function cloudRequest(path,options={},retry=true){
 async function jsonRequest(path,args){
  return (await cloudRequest(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(args)})).json()
 }
+const toRow=row=>({...row.data,id:row.id,version:row.version,requestId:row.request_id,createdBy:row.created_by,history:row.history})
 async function readAll(){
+ const run=++readRun
  const result=await (await cloudRequest('/rest/v1/claim_cases?select=*&order=updated_at.desc')).json()
- records=result.map(row=>({...row.data,id:row.id,version:row.version,requestId:row.request_id,createdBy:row.created_by,history:row.history}))
+ if(run===readRun)records=result.map(toRow)
 }
 async function save(item,event){
  const photos=[]
@@ -108,12 +112,18 @@ async function save(item,event){
   }
   photos.push({path,kind:photo.kind,name:file.name})
  }
- const result=await jsonRequest('/rest/v1/rpc/save_claim',{payload:{...item,photos},expected_version:item.version||0,request_key:item.requestId,event_text:event})
- item.id=result.id
- item.version=result.version
- item.history=result.history
- item.photos=photos
- await readAll()
+ const version=item.version||0
+ let saved
+ try{saved=toRow(await jsonRequest('/rest/v1/rpc/save_claim',{payload:{...item,photos},expected_version:version,request_key:item.requestId,event_text:event}))}
+ catch(error){
+  // The answer may be lost after the server saved: look before calling it a failure. This also refreshes a case changed by someone else.
+  await readAll().catch(()=>{})
+  saved=records.find(row=>row.requestId===item.requestId&&row.version===version+1&&row.history[0]?.actor===profile?.name&&row.history[0]?.event===event)
+  if(!saved)throw error
+ }
+ records=[saved,...records.filter(row=>row.id!==saved.id)]
+ readAll().catch(()=>{})
+ return saved.id
 }
 async function fetchLookup(method,args,signal){return (await jsonRequest('/rest/v1/rpc/'+method,args))[0]}
 async function showPhoto(photo){return photo.path?(await cloudRequest('/storage/v1/object/authenticated/claim-photos/'+photo.path)).blob():photo.file}
@@ -136,21 +146,23 @@ function login(message=''){
 }
 async function logout(){
  const session=JSON.parse(localStorage.getItem('conf-sessao')||'null')
- localStorage.removeItem('conf-sessao');records=[];login()
+ localStorage.removeItem('conf-sessao');records=[];readRun++;login()
  const ended=await import('./data.js?v=39b').then(({encerrar})=>encerrar(session)).catch(()=>false)
  if(!ended)notify('Você saiu neste aparelho. Não foi possível confirmar a saída no servidor.')
 }
 async function start(){
+ const run=screenRun
  try{
   if(!localStorage.getItem('conf-sessao')){login();return}
   const users=await (await cloudRequest('/rest/v1/claim_users?select=user_id,name,role,can_ship')).json()
+  if(run!==screenRun)return
   profile=users[0]
   if(!profile){login('Este login ainda precisa ser liberado para Trocas.');return}
   actor.innerHTML='<option>'+escapeText(profile.name)+'</option>'
   actor.disabled=true
   await readAll()
-  queue()
- }catch(error){login(error.message)}
+  if(run===screenRun)queue()
+ }catch(error){if(run===screenRun)login(error.message)}
 }
 function bindForm(id,action){
  document.getElementById(id).onsubmit=async event=>{
@@ -479,13 +491,24 @@ function createCase(seed={}){
   if(values.place==='Prateleira'&&!values.code.trim())throw Error('Informe o código interno.')
   const photos=['Produto','Notinha'].flatMap(kind=>chosen.filter(photo=>photo.kind===kind))
   const item={...values,next:firstStep,due:today(),noDate:true,qty:Number(values.qty),requestId,author:profile.name,history:[],photos,resolved:0,state:values.supplier.trim()?stages[1]:stages[0],source:seed.source}
-  await save(item,'Ocorrência registrada por '+item.reporter+' · '+item.place+' · '+item.reason+' · '+item.signature)
-  filter=0;query='';stage=''
-  detail(item.id)
+  const run=screenRun,id=await save(item,'Ocorrência registrada por '+item.reporter+' · '+item.place+' · '+item.reason+' · '+item.signature)
+  if(run===screenRun){filter=0;query='';stage='';detail(id)}
+  notify('Ocorrência registrada.')
  })
 }
 let urls=[]
-async function detail(id){
+// Each photo loads on its own, after the case is on screen: a photo that fails never locks the case.
+async function loadPhoto(photo,i){
+ const slot=document.querySelector(`[data-photo="${i}"]`),run=screenRun
+ try{
+  const blob=await showPhoto(photo)
+  if(run!==screenRun)return
+  urls[i]=URL.createObjectURL(blob)
+  slot.firstElementChild.outerHTML=`<a href="${urls[i]}" target="_blank" rel="noopener"><img src="${urls[i]}" alt="${escapeText(photo.kind)}"></a>`
+  slot.querySelector('.pick').disabled=false
+ }catch{slot.firstElementChild.textContent='Foto não abriu. Reabra o caso para tentar de novo.'}
+}
+function detail(id){
  const row=visible().find(item=>item.id===id)
  if(!row)return queue()
  const text=escapeText
@@ -504,8 +527,7 @@ Quantidade afetada: ${row.qty} ${row.unit}
 Ocorrência: ${row.reason}. ${row.note}
 Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
  urls.forEach(url=>URL.revokeObjectURL(url))
- try{urls=await Promise.all(row.photos.map(async photo=>URL.createObjectURL(await showPhoto(photo))))}
- catch(error){notify('Não foi possível abrir os anexos. '+error.message);return}
+ urls=[]
  page(`${back}<section class="box"><div class="row"><small>Ocorrência #${id} · ${text(row.place)} · ${text(row.reporter||row.author)} · Login ${text(row.author)}</small><span class="badge">${text(row.state)}</span></div>
  <h1>${text(row.name)}</h1><p>${text(row.code)} · ${text(row.qty)} ${text(row.unit)} · ${text(row.reason)}</p>
  <p>${text(row.note)}</p><p>Local físico · ${text(row.location||'Sem local indicado')}</p>
@@ -514,7 +536,7 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
  <p class="badge ${row.signature==='Pendente'?'bad':''}">Assinatura · ${text(row.signature)}</p>
  ${pending?'<p>'+text(row.owner)+' · '+text(dueLabel(row))+' · '+text(row.next)+'</p>':''}
  </section>
- <section class="box"><h2>Fotos e documentos</h2><div class="bar">${row.photos.map((p,i)=>`<div><a href="${urls[i]}" target="_blank" rel="noopener"><img src="${urls[i]}" alt="${text(p.kind)}"></a><label><span><input type="checkbox" class="pick" value="${i}"> ${text(p.kind)}</span></label></div>`).join('')||'Sem anexos'}</div></section>
+ <section class="box"><h2>Fotos e documentos</h2><div class="bar">${row.photos.map((p,i)=>`<div data-photo="${i}"><small>Carregando foto…</small><label><span><input type="checkbox" class="pick" value="${i}" disabled> ${text(p.kind)}</span></label></div>`).join('')||'Sem anexos'}</div></section>
  ${lead()&&pending&&row.supplier.trim()?`<section class="box"><h2>Mensagem ao representante</h2><p>${text(row.contact||'Contato a confirmar')}</p>
  <textarea id="message" rows="7">${text(message)}</textarea><div class="bar"><button id="copy">Copiar mensagem</button><button id="download">Baixar fotos marcadas</button></div>
  <small>Revise o texto e anexe as fotos no canal habitual. Depois registre o envio abaixo.</small></section>`:''}
@@ -527,6 +549,7 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
  <div class="grid full" id="plan">${schedule(row)}</div>
  <button class="dark full">Salvar atualização</button></form>`:''}
  <section class="box"><h2>Histórico</h2>${row.history.map(h=>`<article><small>${text(h.at)} · ${text(h.actor)}</small><br>${text(h.event)}</article>`).join('')}</section>`)
+ row.photos.forEach(loadPhoto)
  if(!pending)return
  if(document.getElementById('copy')){
  document.getElementById('copy').onclick=async()=>{
@@ -620,8 +643,9 @@ Solicitamos: ${row.solution}. Pode confirmar o procedimento e o prazo?`
    if(values.due){item.due=values.due;delete item.noDate}
   }
   const log=[action,values.amount,values.shipment,values.supplier,proof,'Assinatura · '+item.signature,closed(item)?'':item.owner+' · '+dueLabel(item)+' · '+item.next]
+  const run=screenRun
   await save(item,log.filter(Boolean).join(' — '))
-  detail(id)
+  if(run===screenRun)detail(id)
   notify('Atualização registrada.')
  })
 }
