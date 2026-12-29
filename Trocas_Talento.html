@@ -169,7 +169,7 @@ const visible=()=>records
 function queue(){
  page(`<div class="row"><div><h1>Trocas e assistência</h1><p class="muted">Fila de ocorrências · ${dateLabel(today())}</p></div>
  <button class="primary" onclick="createCase()">＋ Nova ocorrência</button></div>
- <p style="margin-top:12px"><button onclick="start()">Atualizar fila</button> <button onclick="logout()">Sair</button></p><div class="stats"></div>
+ <p class="bar" style="margin-top:12px"><button onclick="start()">Atualizar fila</button><button onclick="logout()">Sair</button><button onclick="report()">Relatar problema ou melhoria</button></p><div class="stats"></div>
  <div class="bar"><input id="search" placeholder="Produto, código, nota ou fornecedor" aria-label="Pesquisar" value="${escapeText(query)}">
  <select id="stage" aria-label="Etapa"><option value="">Todas as etapas</option>${options(stages,stage)}</select></div><div id="list"></div>`)
  document.querySelector('#search').oninput=e=>{query=e.target.value;renderList()}
@@ -188,6 +188,24 @@ function renderList(){
 }
 const back='<button type="button" onclick="queue()">← Fila</button>'
 const firstStep='Conferir a origem e falar com o fornecedor',followUp='Cobrar o fornecedor'
+function report(){
+ page(`${back}<form id="report" class="box grid"><h1 class="full">Relatar problema ou melhoria</h1>
+ <p class="full">Não informe cliente, pedido ou endereço. Seu login e a data ficam registrados.</p>
+ <label>Tipo<select name="kind" required><option value="">Selecione</option><option value="error">Erro no aplicativo</option><option value="workflow_issue">Problema no processo</option><option value="improvement">Sugestão de melhoria</option></select></label>
+ <label>Impacto<select name="impact" required><option value="">Selecione</option><option value="blocked">Impediu a tarefa</option><option value="delayed">Atrasou a tarefa</option><option value="workaround">Consegui continuar de outro jeito</option><option value="no_impact">Não houve impacto; é uma ideia</option></select></label>
+ <label class="full">O que aconteceu ou pode melhorar?<textarea name="description" minlength="10" maxlength="1000" rows="4" required></textarea></label>
+ <button class="primary full">Enviar relato</button></form>`)
+ bindForm('report',async (values,form)=>{
+  const description=form.elements.description.value.trim(),button=form.querySelector('button')
+  if(description.length<10)throw Error('Conte um pouco mais: escreva pelo menos 10 letras.')
+  button.disabled=true
+  try{await jsonRequest('/rest/v1/rpc/send_app_report',{p_app:'claims',p_kind:values.kind,p_description:description,p_impact:values.impact,p_tela:'Fila de ocorrências'})}
+  catch{throw Error('Não foi enviado. Confira a internet e toque em Enviar de novo.')}
+  finally{button.disabled=false}
+  if(form.isConnected)queue()
+  notify('Relato enviado.')
+ })
+}
 function ownerField(row){
  return `<label>Responsável<select name="owner">${options(['Maicon','Joabe','Inês'],row.owner)}</select></label>`
 }
