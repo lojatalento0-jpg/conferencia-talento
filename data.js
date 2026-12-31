@@ -108,11 +108,16 @@ const remote = {
   inativarRepetido: (ean, codigo, fica) => rpc('inativar_codigo_repetido', { p_ean: ean, p_codigo: codigo, p_fica: fica }),
   repetidoDiferentes: (ean) => rpc('codigo_repetido_diferentes', { p_ean: ean }),
   repetidoFeito: (ean) => rpc('codigo_repetido_feito', { p_ean: ean }),
+  // expiry dates: migration conferencia_validades
+  validadesDaNota: (nota) => rpc('validades_da_nota', { p_nota: nota }),
+  salvarValidade: (item, validade) => rpc('salvar_validade', { p_item: item, p_validade: validade }),
+  listarVencendo: () => rpc('listar_vencendo', {}),
+  responderValidade: (item, aindaTem) => rpc('responder_validade', { p_item: item, p_ainda_tem: aindaTem }),
   marcarLancada: (id) => rest('/rest/v1/notas_recebimento?id=eq.' + encodeURIComponent(id), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ status: 'lancada', lancada_em: new Date().toISOString() }) }),
 };
 
 /* ---------------- DEMO ---------------- */
-const DK = 'conf-demo-v3'; // v3: sample products sharing a barcode
+const DK = 'conf-demo-v4'; // v4: sample expiry dates
 const SAMPLE_PRODUTOS = [
   ['10231', 'TUBO PVC SOLDAVEL 50MM 6M', 'TIGRE', '7891960805013', 'BR'],
   ['10232', 'TUBO PVC SOLDAVEL 25MM 6M', 'TIGRE', '7891960805006', 'BR'],
@@ -152,10 +157,17 @@ const SAMPLE_XML_2 = `<?xml version="1.0" encoding="UTF-8"?><nfeProc xmlns="http
 const DEMO_CHEGANDO = [['42261233444555000166550010000004561000045604', '33444555000166', 'TINTAS EXEMPLO LTDA', '456'], ['42261244555666000177550010000009991000099903', '44555666000177', 'FERRO E ACO MODELO SA', '999']].map(([chave, cnpj, nome, num]) =>
   SAMPLE_XML_2.replace(/NFe\d{44}/, 'NFe' + chave).replace('<nNF>778<', `<nNF>${num}<`).replace('11222333000181', cnpj).replace('FERRAGENS MODELO LTDA', nome));
 
+const emDias = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('sv'); }; // yyyy-mm-dd, local
+const demoValidades = () => [['20110', -4, -80, 30, 6], ['40001', 25, -300, 24, 11], ['20115', 80, -200, 40, 52], ['10231', 400, -10, 10, 18]].map(([cod, vence, veio, qtd, estoque], k) =>
+  ({ item_id: 'v' + k, codigo_interno: cod, validade: emDias(vence), criado_em: emDias(veio), numero: String(9001 + k), fornecedor: 'FORNECEDOR EXEMPLO LTDA', qtd, estoque, estoque_data: emDias(-1), visto_em: null }));
+function avisarEm(v) { // same rule as listar_vencendo(): 3 months before, or half of the life left when received if shorter
+  const val = new Date(v.validade + 'T00:00'), tres = new Date(val), veio = new Date(v.criado_em + 'T00:00'); tres.setMonth(tres.getMonth() - 3);
+  return Math.max(tres, val - (val - veio) / 2);
+}
 function dLoad() {
   let s = null;
   try { s = JSON.parse(localStorage.getItem(DK) || 'null'); } catch (_) { s = null; }
-  if (!s) { s = { produtos: SAMPLE_PRODUTOS, dePara: [], notas: [], seq: 1, repetidos: [{ ean: '7890000000017', codigos: ['50101', '50347'], ficou: {}, status: 'aberto', nota_numero: '12345', fornecedor: 'FORNECEDOR EXEMPLO LTDA' }] }; dSave(s); demo.salvarXml(SAMPLE_XML, s); demo.salvarXml(SAMPLE_XML_2, s); }
+  if (!s) { s = { produtos: SAMPLE_PRODUTOS, dePara: [], notas: [], seq: 1, repetidos: [{ ean: '7890000000017', codigos: ['50101', '50347'], ficou: {}, status: 'aberto', nota_numero: '12345', fornecedor: 'FORNECEDOR EXEMPLO LTDA' }], validades: demoValidades() }; dSave(s); demo.salvarXml(SAMPLE_XML, s); demo.salvarXml(SAMPLE_XML_2, s); }
   return s;
 }
 function dSave(s) { localStorage.setItem(DK, JSON.stringify(s)); }
@@ -302,6 +314,21 @@ const demo = {
   },
   async repetidoDiferentes(ean) { const s = dLoad(); Object.assign(casoRepetido(s, ean), { diferentes: true, status: 'highsoft' }); dSave(s); return delay(null); },
   async repetidoFeito(ean) { const s = dLoad(); casoRepetido(s, ean).status = 'feito'; dSave(s); return delay(null); },
+  async validadesDaNota(id) {
+    const s = dLoad(), n = s.notas.find((x) => x.id === id);
+    return delay((n ? n.itens : []).map((i) => ({ item_id: i.id, validade: s.validades.find((v) => v.item_id === i.id)?.validade || null, costuma_ter: !!i.codigo_interno && s.validades.some((v) => v.item_id !== i.id && v.codigo_interno === i.codigo_interno) })));
+  },
+  async salvarValidade(itemId, validade) {
+    const s = dLoad(); s.validades = s.validades.filter((v) => v.item_id !== itemId);
+    const n = s.notas.find((x) => x.itens.some((i) => i.id === itemId)), i = n.itens.find((x) => x.id === itemId);
+    if (validade) s.validades.push({ item_id: itemId, codigo_interno: i.codigo_interno, descricao: i.descricao, validade, criado_em: emDias(0), numero: n.numero, fornecedor: n.fornecedor, qtd: i.qtd_conferida, unidade: i.unidade, estoque: null, visto_em: null });
+    dSave(s); return delay(null);
+  },
+  async listarVencendo() {
+    const s = dLoad(), hoje = new Date(emDias(0) + 'T00:00');
+    return delay(s.validades.filter((v) => !v.acabou && hoje >= avisarEm(v)).map((v) => { const p = prodDe(s, v.codigo_interno) || {}; return Object.assign({}, v, { descricao: p.descricao || v.descricao, unidade: p.unidade || v.unidade, dias: Math.round((new Date(v.validade + 'T00:00') - hoje) / 864e5), recebido_em: v.criado_em + 'T12:00' }); }).sort((a, b) => (a.validade < b.validade ? -1 : 1)));
+  },
+  async responderValidade(itemId, aindaTem) { const s = dLoad(), v = s.validades.find((x) => String(x.item_id) === String(itemId)); if (aindaTem) v.visto_em = new Date().toISOString(); else v.acabou = true; dSave(s); return delay(null); },
   resetar() { localStorage.removeItem(DK); },
 };
 

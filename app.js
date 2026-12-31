@@ -1,5 +1,5 @@
 // Conferência de Entrada — UI. Vanilla ES modules, no build.
-import { api, DEMO, norm, statusItem } from './data.js?v=40';
+import { api, DEMO, norm, statusItem } from './data.js?v=41';
 import { cstEntrada, chaveValida, lerChave, soDigitos, parseNFe } from './nfe.js?v=6';
 import { startScanner, feedback, lerFoto } from './scanner.js?v=3';
 
@@ -7,6 +7,8 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 const fq = (n) => Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
 const fdata = (s) => { if (!s) return ''; const d = new Date(s); return isNaN(d) ? s : d.toLocaleDateString('pt-BR'); };
+
+const fdia = (d) => String(d).split('-').reverse().join('/'); // date only: new Date() would show the day before
 
 const S = { tela: 'fila', aba: 'deposito', filtro: 'todos', notas: null, nota: null, sheet: null, leitor: null, leitorModo: 'produto', leitorItemId: null, leitorOcupado: false, foraSeguidos: 0 };
 const recentesKey = () => api.usuarioId() ? 'conf-notas-abertas-' + api.usuarioId() : null;
@@ -56,15 +58,18 @@ async function rota() {
   } else if (location.hash === '#repetidos' && S.escritorio) {
     S.tela = 'repetidos'; S.nota = null; S.repetidos = null; render();
     return carregarRepetidos();
+  } else if (location.hash === '#vencendo' && S.escritorio) {
+    S.tela = 'vencendo'; S.nota = null; S.vencendo = null; render();
+    return carregarVencendo();
   } else {
     S.tela = 'fila'; S.nota = null; S.notas = null; render();
     S.notas = (await tentar(() => api.listarNotas())) || [];
   }
-  render(); carregarGrupos();
-  if (S.tela === 'fila' && S.escritorio) { carregarRepetidos(); carregarChegando(); }
+  render(); carregarGrupos(); carregarValidades();
+  if (S.tela === 'fila' && S.escritorio) { carregarRepetidos(); carregarChegando(); carregarVencendo(); }
   if (S.tela === 'fila' && S.lerNotaDepois) { S.lerNotaDepois = false; abrirLeitor('nota'); }
 }
-async function recarregarNota() { if (S.nota) { const n = await tentar(() => api.carregarNota(S.nota.id)); if (n) { n.grupos = S.nota.grupos; S.nota = n; } render(); carregarGrupos(); } }
+async function recarregarNota() { if (S.nota) { const n = await tentar(() => api.carregarNota(S.nota.id)); if (n) { n.grupos = S.nota.grupos; n.validades = S.nota.validades; S.nota = n; } render(); carregarGrupos(); carregarValidades(); } }
 // office only; loaded after the note so the depot screen never waits for it
 async function carregarGrupos() {
   const n = S.nota;
@@ -81,6 +86,20 @@ async function carregarRepetidos() {
   if (S.tela === 'fila' || S.tela === 'repetidos') render();
 }
 
+// loaded after the note: counting never waits for it
+async function carregarValidades() {
+  const n = S.nota; if (!n) return;
+  const vs = await tentar(() => api.validadesDaNota(n.id));
+  if (!vs || S.nota !== n) return;
+  const novo = new Map(vs.map((v) => [v.item_id, v]));
+  const igual = n.validades && JSON.stringify([...novo]) === JSON.stringify([...n.validades]);
+  n.validades = novo; if (!igual) render();
+}
+async function carregarVencendo() {
+  S.vencendo = await tentar(() => api.listarVencendo());
+  if (S.tela === 'fila' || S.tela === 'vencendo') render();
+}
+
 // XMLs HighSoft already downloaded, not opened yet (robo_xml_highsoft)
 async function carregarChegando() {
   S.chegando = await tentar(() => api.listarChegando());
@@ -91,14 +110,15 @@ async function carregarChegando() {
 function render() {
   if (S.xml) { $('#titulo').textContent = 'Enviar XML da nota'; $('#sub').textContent = 'Só envio de notas'; $('#rodape').hidden = true; $('#voltar').hidden = true; $('#main').innerHTML = htmlEnviar(); return; }
   $('#voltar').hidden = S.tela === 'fila';
-  $('#titulo').textContent = S.tela === 'nota' && S.nota ? (S.nota.fornecedor || 'Nota') : S.tela === 'repetidos' ? 'Códigos repetidos' : 'Conferência de Entrada';
-  $('#sub').textContent = S.tela === 'nota' && S.nota ? 'NF ' + S.nota.numero + (S.nota.serie ? ' · série ' + S.nota.serie : '') + ' · ' + fdata(S.nota.emitida_em) : S.tela === 'repetidos' ? 'Mesmo código de barras em mais de um produto' : (S.escritorio ? 'Notas a receber' : 'Receber mercadoria');
+  $('#titulo').textContent = S.tela === 'nota' && S.nota ? (S.nota.fornecedor || 'Nota') : S.tela === 'repetidos' ? 'Códigos repetidos' : S.tela === 'vencendo' ? 'Produtos vencendo' : 'Conferência de Entrada';
+  $('#sub').textContent = S.tela === 'nota' && S.nota ? 'NF ' + S.nota.numero + (S.nota.serie ? ' · série ' + S.nota.serie : '') + ' · ' + fdata(S.nota.emitida_em) : S.tela === 'repetidos' ? 'Mesmo código de barras em mais de um produto' : S.tela === 'vencendo' ? 'Para vender antes de perder' : (S.escritorio ? 'Notas a receber' : 'Receber mercadoria');
   $('#rodape').hidden = true;
   const main = $('#main');
   const anchor = S.preserveItemId && document.getElementById('item-' + S.preserveItemId);
   const oldTop = anchor ? anchor.getBoundingClientRect().top : null;
   if (S.tela === 'fila') main.innerHTML = htmlFila();
   else if (S.tela === 'repetidos') main.innerHTML = htmlRepetidos();
+  else if (S.tela === 'vencendo') main.innerHTML = htmlVencendo();
   else if (!S.nota) main.innerHTML = '<p class="vazio">Carregando…</p>';
   else main.innerHTML = htmlCabecalhoNota() + (S.aba === 'deposito' ? htmlDeposito() : htmlEscritorio());
   if (oldTop !== null) { const next = document.getElementById('item-' + S.preserveItemId); if (next) window.scrollBy(0, next.getBoundingClientRect().top - oldTop); }
@@ -144,7 +164,7 @@ function htmlFila() {
     <label class="btn grande">📄 Abrir arquivo .xml<input type="file" id="arquivo" accept=".xml,text/xml,application/xml" hidden></label>
     <label class="btn grande">📷 Notinha sem XML<input type="file" id="notinha" accept="image/*" capture="environment" hidden></label>
   </section>`;
-  const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar + htmlChegando() + botaoRepetidos() + BOTAO_RELATO;
+  const topo = (S.importada ? `<div class="enviada" role="status">✔ NF ${esc(S.importada.numero)} · ${esc(S.importada.fornecedor)} importada com sucesso.</div>` : '') + colar + htmlChegando() + botaoVencendo() + botaoRepetidos() + BOTAO_RELATO;
   if (!S.notas) return topo + '<p class="vazio">Carregando…</p>';
   if (!S.notas.length) return topo + '<p class="vazio">Nenhuma nota pendente. Cole o XML assim que a nota aparecer no HighSoft.</p>';
   return topo + GRUPOS_FILA.map(([st, nome]) => {
@@ -197,6 +217,62 @@ function htmlRepetidos() {
     ${hs.length ? `<h2 class="secao">Falta fazer no HighSoft (${hs.length})</h2>${hs.map(htmlRepHighsoft).join('')}` : ''}
     ${cad.length ? `<details class="rep-cad" ${S.repCadAberto ? 'open' : ''}><summary>Outros repetidos no cadastro (${cad.length})</summary>${cad.map(htmlRepetido).join('')}</details>` : ''}`;
 }
+/* ---------- expiry dates ---------- */
+function botaoVencendo() {
+  const n = (S.vencendo || []).length;
+  return `<button type="button" class="btn grande ${n ? 'aviso' : ''}" data-act="vencendo">Produtos vencendo${n ? ` (${n})` : ''}</button>`;
+}
+const prazo = (d) => d < 0 ? 'Venceu há ' + (d === -1 ? '1 dia' : -d + ' dias') : d === 0 ? 'Vence hoje' : d === 1 ? 'Vence amanhã' : 'Faltam ' + d + ' dias';
+function htmlVence(v) {
+  return `<article class="repetido">
+    <p class="vence-top"><span class="badge ${v.dias <= 30 ? 'b-pend' : 'b-atencao'}">${prazo(v.dias)}</span> Validade <b>${fdia(v.validade)}</b></p>
+    <p>${v.codigo_interno ? btCodigo(v.codigo_interno) : '<span class="c-sem tag">Sem código</span>'} <b>${esc(v.descricao)}</b></p>
+    <p class="meta">Chegaram ${fq(v.qtd)} ${esc(v.unidade || '')} em ${esc(fdata(v.recebido_em))} · NF ${esc(v.numero)} · ${esc(v.fornecedor || '')}</p>
+    <p class="meta">${v.estoque == null ? 'Estoque: sem informação' : `Estoque total da loja: <b>${fq(v.estoque)}</b>${v.estoque_data ? ' em ' + fdia(v.estoque_data) : ''}. Pode incluir outras chegadas.`}</p>
+    ${v.visto_em ? `<p class="meta">✔ Em ${esc(fdata(v.visto_em))} ainda tinha.</p>` : ''}
+    <p><b>Ainda tem deste na loja?</b></p>
+    <div class="vence-acoes"><button type="button" class="btn" data-act="vence-tem" data-item="${esc(v.item_id)}">Ainda tem</button><button type="button" class="btn" data-act="vence-acabou" data-item="${esc(v.item_id)}">Já acabou</button></div>
+  </article>`;
+}
+function htmlVencendo() {
+  if (S.vencendo === null) return '<p class="vazio">Carregando…</p>';
+  if (!S.vencendo) return '<p class="vazio">Não consegui carregar a lista.</p><button type="button" class="btn grande" data-act="vence-recarregar">Tentar de novo</button>';
+  const parte = (nome, vs) => vs.length ? `<h2 class="secao">${nome} (${vs.length})</h2>${vs.map(htmlVence).join('')}` : '';
+  return `<p class="meta">O aviso começa 3 meses antes de vencer. Produto que já chega com menos de 6 meses, como cimento, avisa na metade do prazo.</p>` +
+    (parte('Já venceu: tirar da venda', S.vencendo.filter((v) => v.dias < 0)) + parte('Fazer promoção', S.vencendo.filter((v) => v.dias >= 0)) || '<p class="vazio">Nenhum produto perto de vencer.</p>');
+}
+async function responderVence(b, aindaTem) {
+  if (!aindaTem && !confirm('Já acabou este produto desta chegada? Ele sai da lista.')) return;
+  b.disabled = true;
+  const ok = await tentar(async () => { await api.responderValidade(b.dataset.item, aindaTem); return true; });
+  if (!ok) { b.disabled = false; return; }
+  toast(aindaTem ? 'Anotado: ainda tem. Continua na lista.' : 'Pronto, saiu da lista.'); await carregarVencendo();
+}
+function htmlValidade(i) { // optional: most products have none, so it is highlighted only when this product already had a date before
+  const v = S.nota.validades?.get(i.id); if (!v) return '';
+  const pedir = v.costuma_ter && !v.validade;
+  return `<button type="button" class="btn validade ${pedir ? 'pedir' : ''}" data-act="validade" data-id="${i.id}">${v.validade ? `Validade: ${fdia(v.validade)} · mudar` : pedir ? 'Este produto costuma ter validade. Colocar' : 'Colocar validade (se tiver)'}</button>`;
+}
+function sheetValidade(itemId) {
+  const i = S.nota.itens.find((x) => x.id === itemId), v = S.nota.validades.get(itemId);
+  S.sheet = { modo: 'validade', itemId };
+  abrirSheet(`<div class="sheet-cab"><h2>Validade do produto</h2><button type="button" class="btn-x" data-act="fechar" aria-label="Fechar">✕</button></div>
+    <div class="item-ref"><b>Item ${i.n_item}:</b> ${esc(i.descricao)}</div>
+    <form id="form-validade"><label>Data de validade<input type="date" id="val-data" value="${esc(v.validade || '')}" required></label>
+      <p class="meta">Se tiver só mês e ano, coloque o último dia do mês. Se vieram datas diferentes, coloque a que vence primeiro.</p>
+      <button type="submit" class="btn grande primario">Salvar validade</button></form>
+    <div class="sheet-rodape">${v.validade ? '<button type="button" class="btn" data-act="tirar-validade">Tirar a validade</button>' : ''}<button type="button" class="btn" data-act="fechar">Cancelar</button></div>`);
+  $('#val-data').focus();
+}
+async function salvarValidade(data, b) {
+  const id = S.sheet.itemId;
+  if (data && data < new Date().toLocaleDateString('sv') && !confirm('A data ' + fdia(data) + ' já passou. O produto chegou vencido?')) return;
+  b.disabled = true;
+  const ok = await tentar(async () => { await api.salvarValidade(id, data); return true; });
+  if (!ok) { b.disabled = false; return; }
+  fecharSheet(); toast(data ? 'Validade salva: ' + fdia(data) + '.' : 'Validade retirada.'); S.preserveItemId = id; await carregarValidades();
+}
+
 function sheetInativar(ean, cod) {
   const c = S.repetidos.find((x) => x.ean === ean), p = c.produtos.find((x) => x.codigo_interno === cod);
   S.sheet = { modo: 'inativar' };
@@ -266,6 +342,7 @@ function htmlItem(i) {
       <button type="button" class="btn" data-act="tudo" data-id="${i.id}">Chegou tudo (${fq(i.qtd_xml)})</button>
       <button type="button" class="btn ${i.codigo_interno ? '' : 'primario'}" data-act="vincular" data-id="${i.id}">${i.codigo_interno ? 'Trocar vínculo' : 'Vincular'}</button>
     </div>
+    ${htmlValidade(i)}
   </article>`;
 }
 
@@ -823,6 +900,12 @@ document.addEventListener('click', async (ev) => {
   else if (a === 'copiar-todos') { const c = S.nota.itens.map((i) => i.codigo_interno || '').join('\n'); copiar(c); }
   else if (a === 'recarregar') recarregarNota();
   else if (a === 'repetidos') location.hash = '#repetidos';
+  else if (a === 'vencendo') location.hash = '#vencendo';
+  else if (a === 'vence-recarregar') { S.vencendo = null; render(); carregarVencendo(); }
+  else if (a === 'vence-tem') responderVence(b, true);
+  else if (a === 'vence-acabou') responderVence(b, false);
+  else if (a === 'validade') sheetValidade(id);
+  else if (a === 'tirar-validade') salvarValidade(null, b);
   else if (a === 'rep-recarregar') { S.repetidos = null; render(); carregarRepetidos(); }
   else if (a === 'rep-inativar') sheetInativar(b.dataset.ean, b.dataset.cod);
   else if (a === 'rep-fica') mudarRepetido(b, () => api.inativarRepetido(b.dataset.ean, b.dataset.cod, b.dataset.fica), 'O app agora usa o ' + b.dataset.fica + '. Falta inativar o ' + b.dataset.cod + ' no HighSoft.');
@@ -886,6 +969,7 @@ document.addEventListener('submit', async (ev) => {
     return;
   }
   if (ev.target.id === 'form-pin') { ev.preventDefault(); return enviarPin(ev.target); }
+  if (ev.target.id === 'form-validade') { ev.preventDefault(); return salvarValidade($('#val-data').value, ev.target.querySelector('[type="submit"]')); }
   if (ev.target.id === 'form-notinha') { ev.preventDefault(); return salvarNotinha(ev.target); }
   if (ev.target.id !== 'form-login') return;
   ev.preventDefault(); const fd = new FormData(ev.target);
